@@ -7,7 +7,7 @@ dependencies:
   version: 0.1.0
 - name: mongodb
   repository: https://charts.bitnami.com/bitnami
-  version: 20.0.23
+  version: 20.0.24
 - name: nats
   repository: file://../_nats
   version: 0.1.0
@@ -23,5 +23,5 @@ dependencies:
 - name: mailpit
   repository: file://../_mailpit
   version: 0.1.0
-digest: sha256:6970501f738f8b9641a351a5214d7ed2e5067455ff3833322fb6ead74f13c2d3
-generated: "2026-11-23T08:05:21.482019473Z"
+digest: sha256:503d50ea9f04b634c4a9ecf7095f16e00ce8787d6995aa0d63ae6c868fae6537
+generated: "2026-12-02T14:47:54.185571184Z"
