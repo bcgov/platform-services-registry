@@ -1,4 +1,4 @@
-FROM ghcr.io/zaproxy/zaproxy:2.17.0
+FROM ghcr.io/zaproxy/zaproxy:2.17.1
 
 WORKDIR /opt/zap
 
