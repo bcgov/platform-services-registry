@@ -32,6 +32,11 @@ jobs:
     - name: Run App build
       run: pnpm run build
       working-directory: app
+      env:
+        PRIVATE_NATS_USERNAME: test-private-user
+        PRIVATE_NATS_PASSWORD: test-private-password # pragma: allowlist secret
+        PUBLIC_NATS_USERNAME: test-public-user
+        PUBLIC_NATS_PASSWORD: test-public-password # pragma: allowlist secret
 
   build-email:
     runs-on: ubuntu-26.04
