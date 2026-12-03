@@ -21,7 +21,7 @@ export default function Footer() {
     },
     {
       name: 'Report a bug/Request a feature',
-      href: 'https://citz-do.atlassian.net/servicedesk/customer/portal/2/group/9/create/693',
+      href: 'https://citz-do.atlassian.net/servicedesk/customer/portal/2/',
     },
   ];
 
