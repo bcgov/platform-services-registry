@@ -7,6 +7,7 @@ import { canManageGpuQuota, sanitizeGpuResourceRequests } from '@/helpers/quota-
 import { DecisionStatus, ProjectStatus, RequestType, EventType, TaskType, Cluster } from '@/prisma/client';
 import { sendCreateRequestEmails, sendRequestApprovalEmails } from '@/services/ches/private-cloud';
 import { createEvent, models, privateCloudRequestDetailInclude, tasks } from '@/services/db';
+import { validatePrivateCloudNatsCredentials } from '@/services/nats';
 import { PrivateCloudCreateRequestBody } from '@/validation-schemas/private-cloud';
 
 export default async function createOp({ session, body }: { session: Session; body: PrivateCloudCreateRequestBody }) {
@@ -60,6 +61,10 @@ export default async function createOp({ session, body }: { session: Session; bo
 
   const decisionStatus = productData.isTest ? DecisionStatus.AUTO_APPROVED : DecisionStatus.PENDING;
   const decisionDate = decisionStatus === DecisionStatus.AUTO_APPROVED ? new Date() : null;
+
+  if (decisionStatus === DecisionStatus.AUTO_APPROVED) {
+    validatePrivateCloudNatsCredentials();
+  }
 
   const newRequest = (
     await models.privateCloudRequest.create(

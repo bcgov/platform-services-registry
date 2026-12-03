@@ -6,7 +6,7 @@ import { BadRequestResponse, OkResponse, UnprocessableEntityResponse } from '@/c
 import { EventType, DecisionStatus, Prisma, ProjectStatus, RequestType, TaskType } from '@/prisma/client';
 import { sendRequestRejectionEmails, sendRequestApprovalEmails } from '@/services/ches/public-cloud';
 import { createEvent, models, publicCloudRequestDetailInclude, tasks } from '@/services/db';
-import { sendPublicCloudNatsMessage } from '@/services/nats';
+import { sendPublicCloudNatsMessage, validatePublicCloudNatsCredentials } from '@/services/nats';
 import {
   publicCloudRequestDecisionBodySchema,
   PublicCloudRequestDecisionBody,
@@ -87,7 +87,9 @@ export const POST = apiHandler(async ({ pathParams, body, session }) => {
       },
     };
   }
-
+  if (decision === DecisionStatus.APPROVED) {
+    validatePublicCloudNatsCredentials();
+  }
   const updatedRequest = await prisma.publicCloudRequest.update({
     where: {
       id: request.id,

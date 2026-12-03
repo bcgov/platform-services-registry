@@ -1,5 +1,5 @@
 import { expect } from '@jest/globals';
-import { PRIVATE_NATS_URL, PRIVATE_NATS_USERNAME, PRIVATE_NATS_PASSWORD } from '@/config';
+import { PRIVATE_NATS_URL } from '@/config';
 import {
   createPrivateCloudProduct,
   updatePrivateCloudProduct,
@@ -55,8 +55,8 @@ function expectNatsMessage(callNumber: number, decisionData: any, action: 'creat
       profile_id: expect.any(String),
     }),
     {
-      user: PRIVATE_NATS_USERNAME,
-      pass: PRIVATE_NATS_PASSWORD,
+      user: 'test-private-user',
+      pass: 'test-private-password',
     },
   );
 }

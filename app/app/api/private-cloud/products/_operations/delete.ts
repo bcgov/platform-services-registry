@@ -13,6 +13,7 @@ import {
   tasks,
 } from '@/services/db';
 import { isEligibleForDeletion } from '@/services/k8s/reads';
+import { validatePrivateCloudNatsCredentials } from '@/services/nats';
 import { Comment } from '@/validation-schemas/shared';
 import { deletePathParamSchema } from '../[licencePlate]/schema';
 
@@ -63,6 +64,10 @@ export default async function deleteOp({
   const productData = { ...rest, status: ProjectStatus.INACTIVE };
   const decisionStatus = product.isTest ? DecisionStatus.AUTO_APPROVED : DecisionStatus.PENDING;
   const decisionDate = decisionStatus === DecisionStatus.AUTO_APPROVED ? new Date() : null;
+
+  if (decisionStatus === DecisionStatus.AUTO_APPROVED) {
+    validatePrivateCloudNatsCredentials();
+  }
 
   const requestCreateData: Prisma.PrivateCloudRequestCreateInput = {
     type: RequestType.DELETE,

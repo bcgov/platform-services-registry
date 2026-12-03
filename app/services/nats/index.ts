@@ -14,6 +14,18 @@ import { PrivateCloudRequestDetailDecorated } from '@/types/private-cloud';
 import { PublicCloudRequestDetailDecorated } from '@/types/public-cloud';
 import { sendNatsMessage } from './core';
 
+function getRequiredNatsCredentials(
+  cloud: string,
+  username?: string,
+  password?: string,
+): { user: string; pass: string } {
+  if (!username?.trim() || !password?.trim()) {
+    throw new Error(`${cloud} NATS username and password are required`);
+  }
+
+  return { user: username, pass: password };
+}
+
 export async function sendPrivateCloudNatsMessage(
   request: Pick<PrivateCloudRequestDetailDecorated, 'id' | 'type' | 'decisionData'>,
   contactChanged: boolean,
@@ -34,10 +46,9 @@ export async function sendPrivateCloudNatsMessage(
 
   const messageBody = await createPrivateCloudNatsMessage(request, contactChanged);
 
-  await sendNatsMessage(PRIVATE_NATS_URL, natsSubject, messageBody, {
-    user: PRIVATE_NATS_USERNAME,
-    pass: PRIVATE_NATS_PASSWORD,
-  });
+  const credentials = validatePrivateCloudNatsCredentials();
+
+  await sendNatsMessage(PRIVATE_NATS_URL, natsSubject, messageBody, credentials);
 }
 
 export async function sendPublicCloudNatsMessage(
@@ -48,8 +59,15 @@ export async function sendPublicCloudNatsMessage(
 
   const messageBody = await createPublicCloudNatsMessage(request);
 
-  await sendNatsMessage(PUBLIC_NATS_URL, natsSubject, messageBody, {
-    user: PUBLIC_NATS_USERNAME,
-    pass: PUBLIC_NATS_PASSWORD,
-  });
+  const credentials = validatePublicCloudNatsCredentials();
+
+  await sendNatsMessage(PUBLIC_NATS_URL, natsSubject, messageBody, credentials);
+}
+
+export function validatePrivateCloudNatsCredentials() {
+  return getRequiredNatsCredentials('Private Cloud', PRIVATE_NATS_USERNAME, PRIVATE_NATS_PASSWORD);
+}
+
+export function validatePublicCloudNatsCredentials() {
+  return getRequiredNatsCredentials('Public Cloud', PUBLIC_NATS_USERNAME, PUBLIC_NATS_PASSWORD);
 }
