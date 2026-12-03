@@ -46,7 +46,7 @@ export async function sendPrivateCloudNatsMessage(
 
   const messageBody = await createPrivateCloudNatsMessage(request, contactChanged);
 
-  const credentials = getRequiredNatsCredentials('Private Cloud', PRIVATE_NATS_USERNAME, PRIVATE_NATS_PASSWORD);
+  const credentials = validatePrivateCloudNatsCredentials();
 
   await sendNatsMessage(PRIVATE_NATS_URL, natsSubject, messageBody, credentials);
 }
@@ -59,7 +59,15 @@ export async function sendPublicCloudNatsMessage(
 
   const messageBody = await createPublicCloudNatsMessage(request);
 
-  const credentials = getRequiredNatsCredentials('Public Cloud', PUBLIC_NATS_USERNAME, PUBLIC_NATS_PASSWORD);
+  const credentials = validatePublicCloudNatsCredentials();
 
   await sendNatsMessage(PUBLIC_NATS_URL, natsSubject, messageBody, credentials);
+}
+
+export function validatePrivateCloudNatsCredentials() {
+  return getRequiredNatsCredentials('Private Cloud', PRIVATE_NATS_USERNAME, PRIVATE_NATS_PASSWORD);
+}
+
+export function validatePublicCloudNatsCredentials() {
+  return getRequiredNatsCredentials('Public Cloud', PUBLIC_NATS_USERNAME, PUBLIC_NATS_PASSWORD);
 }

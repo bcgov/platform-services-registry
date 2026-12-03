@@ -25,12 +25,9 @@ export const GET = apiHandler(async ({ pathParams, session }) => {
 
   const msgId = `resend-${new Date().getTime()}`;
 
-  const proms = [
-    sendPublicCloudNatsMessage({ ...request, id: msgId }),
-    createEvent(EventType.RESEND_PUBLIC_CLOUD_REQUEST, session.user.id, { requestId: request.id }),
-  ];
+  await sendPublicCloudNatsMessage({ ...request, id: msgId });
 
-  await Promise.all(proms);
+  await createEvent(EventType.RESEND_PUBLIC_CLOUD_REQUEST, session.user.id, { requestId: request.id });
 
   return OkResponse(true);
 });
