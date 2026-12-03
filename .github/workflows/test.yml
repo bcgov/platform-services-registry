@@ -32,11 +32,6 @@ jobs:
     - name: Run App build
       run: pnpm run build
       working-directory: app
-      env:
-        PRIVATE_NATS_USERNAME: test-private-user
-        PRIVATE_NATS_PASSWORD: test-private-password # pragma: allowlist secret
-        PUBLIC_NATS_USERNAME: test-public-user
-        PUBLIC_NATS_PASSWORD: test-public-password # pragma: allowlist secret
 
   build-email:
     runs-on: ubuntu-26.04
@@ -57,10 +52,6 @@ jobs:
       env:
         PNPM_BUILD_POLICY: allow
         PNPM_CONFIG_DANGEROUSLY_ALLOW_ALL_BUILDS: 'true'
-        PRIVATE_NATS_USERNAME: test-private-user
-        PRIVATE_NATS_PASSWORD: test-private-password # pragma: allowlist secret
-        PUBLIC_NATS_USERNAME: test-public-user
-        PUBLIC_NATS_PASSWORD: test-public-password # pragma: allowlist secret
 
   test-app:
     runs-on: ubuntu-26.04

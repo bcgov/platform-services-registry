@@ -59,8 +59,8 @@ function expectNatsMessage(callNumber: number, decisionData: any, requestType: '
     `registry_project_provisioning_${decisionData.provider.toLowerCase()}`,
     getExpectedNatsMessage(decisionData, requestType),
     {
-      user: PUBLIC_NATS_USERNAME,
-      pass: PUBLIC_NATS_PASSWORD,
+      user: 'test-public-user',
+      pass: 'test-public-password',
     },
   );
 }
