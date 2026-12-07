@@ -19,7 +19,7 @@
     "@commitlint/format": "^21.0.0",
     "@eslint/js": "^9.32.0",
     "@release-it/bumper": "^8.0.0",
-    "@types/eslint-config-prettier": "^6.11.3",
+    "@types/eslint-config-prettier": "^10.0.0",
     "conventional-changelog-cli": "^5.0.0",
     "eslint": "^9.32.0",
     "eslint-config-prettier": "^10.1.8",
