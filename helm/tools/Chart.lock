@@ -4,7 +4,7 @@ dependencies:
   version: 1.22.0
 - name: postgresql
   repository: https://charts.bitnami.com/bitnami
-  version: 18.12.31
+  version: 18.12.32
 - name: sonarqube
   repository: https://SonarSource.github.io/helm-chart-sonarqube
   version: 2026.5.1008
@@ -17,5 +17,5 @@ dependencies:
 - name: sorry-cypress
   repository: https://sorry-cypress.github.io/charts
   version: 1.20.0
-digest: sha256:6829720a5c7469801947cafd13bd50f7a70aa6d9328fbad341a096e3b3c781bc
-generated: "2026-12-06T03:40:00.429824495Z"
+digest: sha256:497d8192be1331637423d2fde0a2f472b88ad761fe5e6e28c85c13f8b97ceef3
+generated: "2026-12-08T22:11:45.994830295Z"
