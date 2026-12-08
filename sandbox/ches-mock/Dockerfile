@@ -1,9 +1,9 @@
-FROM node:26.13.1-alpine AS build
+FROM node:26.14.0-alpine AS build
 WORKDIR /opt
 
 COPY ches-mock ./context
 
-RUN npm install -g turbo pnpm@12.21.0
+RUN npm install -g turbo pnpm@12.26.0
 RUN cd context && pnpm install --frozen-lockfile --ignore-scripts && pnpm build
 
 FROM node:22.12.0-alpine3.19

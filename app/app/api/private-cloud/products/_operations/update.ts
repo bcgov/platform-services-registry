@@ -16,6 +16,7 @@ import {
   tasks,
   getUsersEmailsByIds,
 } from '@/services/db';
+import { validatePrivateCloudNatsCredentials } from '@/services/nats';
 import { PrivateCloudEditRequestBody } from '@/validation-schemas/private-cloud';
 import { putPathParamSchema } from '../[licencePlate]/schema';
 
@@ -89,6 +90,10 @@ export default async function updateOp({
     decisionStatus = DecisionStatus.AUTO_APPROVED;
   } else {
     decisionStatus = DecisionStatus.PENDING;
+  }
+
+  if (decisionStatus === DecisionStatus.AUTO_APPROVED) {
+    validatePrivateCloudNatsCredentials();
   }
 
   const [projectOwner, primaryTechnicalLead, secondaryTechnicalLead] = await getUsersEmailsByIds([

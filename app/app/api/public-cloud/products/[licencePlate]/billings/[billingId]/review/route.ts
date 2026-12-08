@@ -8,7 +8,7 @@ import { formatFullName } from '@/helpers/user';
 import { Prisma, RequestType, TaskStatus, TaskType } from '@/prisma/client';
 import { sendAdminCreateRequestEmails } from '@/services/ches/public-cloud';
 import { models, publicCloudBillingDetailInclude, publicCloudRequestDetailInclude, tasks } from '@/services/db';
-import { sendPublicCloudNatsMessage } from '@/services/nats';
+import { sendPublicCloudNatsMessage, validatePublicCloudNatsCredentials } from '@/services/nats';
 import { objectId } from '@/validation-schemas';
 
 const pathParamSchema = z.object({
@@ -40,6 +40,18 @@ export const POST = apiHandler(async ({ pathParams, body, session }) => {
     return UnauthorizedResponse();
   }
 
+  const createRequest =
+    decision === 'APPROVE'
+      ? await prisma.publicCloudRequest.findFirst({
+          where: { licencePlate, type: RequestType.CREATE, active: true },
+          include: publicCloudRequestDetailInclude,
+        })
+      : null;
+
+  if (decision === 'APPROVE' && !createRequest) {
+    validatePublicCloudNatsCredentials();
+  }
+
   await tasks.close(TaskType.REVIEW_PUBLIC_CLOUD_MOU, { licencePlate, session, decision });
 
   if (decision === 'APPROVE') {
@@ -53,11 +65,6 @@ export const POST = apiHandler(async ({ pathParams, body, session }) => {
         approvedById: session.user.id,
       },
       include: publicCloudBillingDetailInclude,
-    });
-
-    const createRequest = await prisma.publicCloudRequest.findFirst({
-      where: { licencePlate, type: RequestType.CREATE, active: true },
-      include: publicCloudRequestDetailInclude,
     });
 
     if (createRequest) {

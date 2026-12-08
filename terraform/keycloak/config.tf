@@ -1,5 +1,5 @@
 terraform {
-  required_version = "1.17.2"
+  required_version = "1.17.3"
 
   backend "kubernetes" {
     namespace     = "101ed4-prod"
@@ -10,7 +10,7 @@ terraform {
   required_providers {
     keycloak = {
       source  = "keycloak/keycloak"
-      version = "5.10.0"
+      version = "5.11.0"
     }
   }
 }

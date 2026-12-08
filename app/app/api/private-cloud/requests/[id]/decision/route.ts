@@ -8,6 +8,7 @@ import { canManageGpuQuota, sanitizeGpuResourceRequests } from '@/helpers/quota-
 import { Cluster, DecisionStatus, Prisma, ProjectStatus, RequestType, EventType, TaskType } from '@/prisma/client';
 import { sendRequestRejectionEmails, sendRequestApprovalEmails } from '@/services/ches/private-cloud';
 import { createEvent, models, privateCloudRequestDetailInclude, tasks } from '@/services/db';
+import { validatePrivateCloudNatsCredentials } from '@/services/nats';
 import {
   privateCloudRequestDecisionBodySchema,
   PrivateCloudRequestDecisionBody,
@@ -93,6 +94,10 @@ export const POST = apiHandler(async ({ pathParams, body, session }) => {
         secondaryTechnicalLead: secondaryTechnicalLeadId ? { connect: { id: secondaryTechnicalLeadId } } : undefined,
       },
     };
+  }
+
+  if (decision === DecisionStatus.APPROVED) {
+    validatePrivateCloudNatsCredentials();
   }
 
   const updatedRequest = await prisma.privateCloudRequest.update({
