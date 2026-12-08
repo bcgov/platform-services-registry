@@ -13,9 +13,9 @@ dependencies:
   version: 5.4.0
 - name: mongodb
   repository: https://charts.bitnami.com/bitnami
-  version: 20.0.24
+  version: 20.0.25
 - name: sorry-cypress
   repository: https://sorry-cypress.github.io/charts
   version: 1.20.0
-digest: sha256:49859916aaee293f54ea304bfb64fb2145603b890b8af54985a67107b438c987
-generated: "2026-12-02T18:10:46.776489005Z"
+digest: sha256:6829720a5c7469801947cafd13bd50f7a70aa6d9328fbad341a096e3b3c781bc
+generated: "2026-12-06T03:40:00.429824495Z"
