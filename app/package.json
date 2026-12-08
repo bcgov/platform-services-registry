@@ -85,6 +85,8 @@
     "nats": "^2.29.3",
     "next": "^16.0.0",
     "next-auth": "^4.24.12",
+    "powerbi-client": "^2.25.0",
+    "powerbi-client-react": "^2.0.2",
     "postcss": "8.5.34",
     "react": "^19.2.1",
     "react-chartjs-2": "^6.0.0",
