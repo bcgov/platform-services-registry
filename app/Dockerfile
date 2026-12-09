@@ -33,7 +33,7 @@ RUN apk add --no-cache \
 
 
 # Install Node tools and dependencies
-RUN npm install -g turbo pnpm@12.26.0 && \
+RUN npm install -g turbo pnpm@12.28.0 && \
     pnpm install --frozen-lockfile
 
 COPY app ./app
