@@ -3,7 +3,7 @@
   "description": "B.C. Government's Platform Product Registry - App",
   "version": "0.90.0",
   "private": true,
-  "packageManager": "pnpm@12.26.0",
+  "packageManager": "pnpm@12.28.0",
   "scripts": {
     "dev": "npx prisma generate && next dev --webpack",
     "build": "next build",
