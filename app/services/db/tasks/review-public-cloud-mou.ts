@@ -58,6 +58,7 @@ export async function createTask(data: CreateTaskData) {
   return task;
 }
 export interface CloseTaskData {
+  taskId: string;
   licencePlate: string;
   billingId: string;
   session: Session;
@@ -65,20 +66,14 @@ export interface CloseTaskData {
 }
 
 export async function closeTask(data: CloseTaskData) {
-  const { licencePlate, billingId, session, decision } = data;
+  const { taskId, session, decision } = data;
 
   const result = await prisma.task.updateMany({
     where: {
+      id: taskId,
       type,
       status: { in: [TaskStatus.ASSIGNED, TaskStatus.STARTED] },
-      AND: [
-        {
-          OR: [{ data: { equals: { licencePlate, billingId } } }, { data: { equals: { licencePlate } } }],
-        },
-        {
-          OR: [{ userIds: { has: session.user.id } }, { roles: { hasSome: session.roles } }],
-        },
-      ],
+      OR: [{ userIds: { has: session.user.id } }, { roles: { hasSome: session.roles } }],
     },
     data: {
       status: TaskStatus.COMPLETED,

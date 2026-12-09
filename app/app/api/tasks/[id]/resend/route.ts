@@ -17,6 +17,18 @@ const apiHandler = createApiHandler({
   validations: { pathParams: pathParamSchema },
 });
 
+async function resolveMouTaskBillingId(data: { licencePlate: string; billingId?: string }) {
+  if (data.billingId) return data.billingId;
+
+  const billings = await prisma.publicCloudBilling.findMany({
+    where: { licencePlate: data.licencePlate },
+    select: { id: true },
+    take: 2,
+  });
+
+  return billings.length === 1 ? billings[0].id : null;
+}
+
 export const GET = apiHandler(async ({ pathParams, session }) => {
   const { id } = pathParams;
 
@@ -59,9 +71,20 @@ export const GET = apiHandler(async ({ pathParams, session }) => {
 
     return OkResponse(true);
   } else if (task.type === TaskType.SIGN_PUBLIC_CLOUD_MOU) {
-    const data = task.data as { licencePlate: string };
+    const data = task.data as {
+      licencePlate: string;
+      billingId?: string;
+    };
+
+    const billingId = await resolveMouTaskBillingId(data);
+
+    if (!billingId) {
+      return BadRequestResponse('cannot determine billing for legacy task');
+    }
+
     const { billingDecorated, productDecorated, requestDecorated } = await getPublicCloudBillingResources({
       licencePlate: data.licencePlate,
+      billingId,
       complete: false,
       session,
     });
@@ -78,9 +101,20 @@ export const GET = apiHandler(async ({ pathParams, session }) => {
 
     return OkResponse(true);
   } else if (task.type === TaskType.REVIEW_PUBLIC_CLOUD_MOU) {
-    const data = task.data as { licencePlate: string };
+    const data = task.data as {
+      licencePlate: string;
+      billingId?: string;
+    };
+
+    const billingId = await resolveMouTaskBillingId(data);
+
+    if (!billingId) {
+      return BadRequestResponse('cannot determine billing for legacy task');
+    }
+
     const { billingDecorated, productDecorated, requestDecorated } = await getPublicCloudBillingResources({
       licencePlate: data.licencePlate,
+      billingId,
       complete: false,
       session,
     });
