@@ -32,7 +32,7 @@ export const POST = apiHandler(async ({ pathParams, body, session }) => {
     where: {
       type: TaskType.REVIEW_PUBLIC_CLOUD_MOU,
       status: { in: [TaskStatus.ASSIGNED, TaskStatus.STARTED] },
-      data: { equals: { licencePlate, billingId } },
+      OR: [{ data: { equals: { licencePlate, billingId } } }, { data: { equals: { licencePlate } } }],
     },
   });
 

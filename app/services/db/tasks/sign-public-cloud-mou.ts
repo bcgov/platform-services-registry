@@ -80,8 +80,14 @@ export async function closeTask(data: CloseTaskData) {
     where: {
       type,
       status: { in: [TaskStatus.ASSIGNED, TaskStatus.STARTED] },
-      data: { equals: { licencePlate, billingId } },
-      OR: [{ userIds: { has: session.user.id } }, { roles: { hasSome: session.roles } }],
+      AND: [
+        {
+          OR: [{ data: { equals: { licencePlate, billingId } } }, { data: { equals: { licencePlate } } }],
+        },
+        {
+          OR: [{ userIds: { has: session.user.id } }, { roles: { hasSome: session.roles } }],
+        },
+      ],
     },
     data: {
       status: TaskStatus.COMPLETED,

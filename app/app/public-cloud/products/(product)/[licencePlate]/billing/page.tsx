@@ -123,8 +123,8 @@ export default publicCloudProductBillings(({ getPathParams, session }) => {
 
   const canRenew =
     !!publicProductSnap.currentProduct?._permissions.editAccountCoding &&
-    billings.some((billing) => billing.approved && (billing.agreementVersion ?? 1) === 1) &&
-    !billings.some((billing) => billing.approved && billing.agreementVersion === 2);
+    billings.some((billing) => billing.approved && billing.signed && (billing.agreementVersion ?? 1) === 1) &&
+    !billings.some((billing) => billing.agreementVersion === 2);
 
   return (
     <>

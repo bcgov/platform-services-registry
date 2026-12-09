@@ -37,7 +37,7 @@ export async function sendTaskEmail(data: CreateTaskData) {
 export async function createTask(data: CreateTaskData) {
   if (!isValidData(data)) return null;
 
-  const taskProm = prisma.task.create({
+  const task = await prisma.task.create({
     data: {
       type,
       status: TaskStatus.ASSIGNED,
@@ -49,12 +49,14 @@ export async function createTask(data: CreateTaskData) {
     },
   });
 
-  const emailProm = sendTaskEmail(data);
+  try {
+    await sendTaskEmail(data);
+  } catch (error) {
+    console.error('Failed to send Public Cloud eMOU review notification:', error);
+  }
 
-  const [task] = await Promise.all([taskProm, emailProm]);
   return task;
 }
-
 export interface CloseTaskData {
   licencePlate: string;
   billingId: string;
@@ -69,10 +71,14 @@ export async function closeTask(data: CloseTaskData) {
     where: {
       type,
       status: { in: [TaskStatus.ASSIGNED, TaskStatus.STARTED] },
-      data: {
-        equals: { licencePlate, billingId },
-      },
-      OR: [{ userIds: { has: session.user.id } }, { roles: { hasSome: session.roles } }],
+      AND: [
+        {
+          OR: [{ data: { equals: { licencePlate, billingId } } }, { data: { equals: { licencePlate } } }],
+        },
+        {
+          OR: [{ userIds: { has: session.user.id } }, { roles: { hasSome: session.roles } }],
+        },
+      ],
     },
     data: {
       status: TaskStatus.COMPLETED,

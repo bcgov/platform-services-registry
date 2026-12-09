@@ -35,7 +35,11 @@ export const POST = createApiHandler({
   }
 
   const approvedBilling = await prisma.publicCloudBilling.findFirst({
-    where: { licencePlate, approved: true },
+    where: {
+      licencePlate,
+      approved: true,
+      signed: true,
+    },
     orderBy: { createdAt: 'desc' },
   });
 
@@ -45,6 +49,24 @@ export const POST = createApiHandler({
 
   if (approvedBilling.agreementVersion === 2) {
     return BadRequestResponse('agreement is already up to date');
+  }
+
+  if ((approvedBilling.agreementVersion ?? 1) !== 1) {
+    return BadRequestResponse('agreement is already up to date');
+  }
+
+  const existingV2Billing = await prisma.publicCloudBilling.findFirst({
+    where: {
+      licencePlate,
+      agreementVersion: 2,
+    },
+    select: {
+      id: true,
+    },
+  });
+
+  if (existingV2Billing) {
+    return BadRequestResponse('eMOU v2 already exists');
   }
 
   const unapprovedBillings = await prisma.publicCloudBilling.findMany({

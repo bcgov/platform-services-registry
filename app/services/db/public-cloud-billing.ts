@@ -276,7 +276,10 @@ export async function upsertPublicCloudBillings({
   });
 
   const taskDataFilters: Prisma.TaskWhereInput[] = [
-    { data: { equals: { licencePlate } } },
+    {
+      type: TaskType.SIGN_PUBLIC_CLOUD_MOU,
+      data: { equals: { licencePlate } },
+    },
     ...pendingBillings.map(({ id }) => ({
       data: { equals: { licencePlate, billingId: id } },
     })),
