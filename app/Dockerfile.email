@@ -1,5 +1,5 @@
 # 1st stage to build the image
-FROM node:26.14.0-slim AS build
+FROM node:26.15.0-slim AS build
 
 WORKDIR /workspace
 
