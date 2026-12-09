@@ -2,7 +2,7 @@ nodejs 26.14.0
 python 3.15.2
 pnpm 12.26.0
 oc 4.13.3
-kubectl 1.37.3
+kubectl 1.37.4
 terraform 1.17.3
 helm 4.3.3
 shfmt 3.15.0
