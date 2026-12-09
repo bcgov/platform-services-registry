@@ -361,8 +361,8 @@ importers:
         specifier: ^1.11.0
         version: 1.22.0(debug@4.4.3(supports-color@8.1.1))(supports-color@8.1.1)
       canvas:
-        specifier: 3.2.3
-        version: 3.2.3
+        specifier: 3.2.4
+        version: 3.2.4
       chart.js:
         specifier: ^4.5.0
         version: 4.6.3
@@ -666,7 +666,7 @@ importers:
         version: 30.5.2(@types/node@26.6.11)(babel-plugin-macros@3.1.0)(supports-color@8.1.1)(ts-node@10.9.2(@types/node@26.6.11)(typescript@6.0.3))
       jest-environment-jsdom:
         specifier: ^30.0.0
-        version: 30.5.2(canvas@3.2.3)(supports-color@8.1.1)
+        version: 30.5.2(canvas@3.2.4)(supports-color@8.1.1)
       jest-environment-node:
         specifier: ^30.0.0
         version: 30.5.2
@@ -4711,8 +4711,8 @@ packages:
   caniuse-lite@1.0.30001809:
     resolution: {integrity: sha512-xxWVywk6a6Arlk+hymeycyn/VgqEfLDxupvhH/xiY5SJ/18kmi9o6MiO320DCUzypORHLtvh0I4i04tUhCNHNQ==}
 
-  canvas@3.2.3:
-    resolution: {integrity: sha512-PzE5nJZPz72YUAfo8oTp0u3fqqY7IzlTubneAihqDYAUcBk7ryeCmBbdJBEdaH0bptSOe2VT2Zwcb3UaFyaSWw==}
+  canvas@3.2.4:
+    resolution: {integrity: sha512-SPB2AJmCd31jaF1VQ0nymJKUPwNAg78LVnkWwCDYsA4jcEHnmo2VCU3isAmhUiurJpW13K3KmJxlLi+K9yvUDA==}
     engines: {node: ^18.12.0 || >= 20.9.0}
 
   chainsaw@0.1.0:
@@ -10466,7 +10466,7 @@ snapshots:
 
   '@jest/diff-sequences@30.5.0': {}
 
-  '@jest/environment-jsdom-abstract@30.5.2(@types/jsdom@21.1.7)(canvas@3.2.3)(jsdom@26.1.0(canvas@3.2.3)(supports-color@8.1.1))':
+  '@jest/environment-jsdom-abstract@30.5.2(@types/jsdom@21.1.7)(canvas@3.2.4)(jsdom@26.1.0(canvas@3.2.4)(supports-color@8.1.1))':
     dependencies:
       '@jest/environment': 30.5.2
       '@jest/fake-timers': 30.5.2
@@ -10475,9 +10475,9 @@ snapshots:
       '@types/node': 26.6.11
       jest-mock: 30.5.2
       jest-util: 30.5.1
-      jsdom: 26.1.0(canvas@3.2.3)(supports-color@8.1.1)
+      jsdom: 26.1.0(canvas@3.2.4)(supports-color@8.1.1)
     optionalDependencies:
-      canvas: 3.2.3
+      canvas: 3.2.4
 
   '@jest/environment@30.5.2':
     dependencies:
@@ -12866,7 +12866,7 @@ snapshots:
 
   caniuse-lite@1.0.30001809: {}
 
-  canvas@3.2.3:
+  canvas@3.2.4:
     dependencies:
       node-addon-api: 7.1.1
       prebuild-install: 7.1.3
@@ -15007,14 +15007,14 @@ snapshots:
       jest-util: 30.5.1
       pretty-format: 30.5.1
 
-  jest-environment-jsdom@30.5.2(canvas@3.2.3)(supports-color@8.1.1):
+  jest-environment-jsdom@30.5.2(canvas@3.2.4)(supports-color@8.1.1):
     dependencies:
       '@jest/environment': 30.5.2
-      '@jest/environment-jsdom-abstract': 30.5.2(@types/jsdom@21.1.7)(canvas@3.2.3)(jsdom@26.1.0(canvas@3.2.3)(supports-color@8.1.1))
+      '@jest/environment-jsdom-abstract': 30.5.2(@types/jsdom@21.1.7)(canvas@3.2.4)(jsdom@26.1.0(canvas@3.2.4)(supports-color@8.1.1))
       '@types/jsdom': 21.1.7
-      jsdom: 26.1.0(canvas@3.2.3)(supports-color@8.1.1)
+      jsdom: 26.1.0(canvas@3.2.4)(supports-color@8.1.1)
     optionalDependencies:
-      canvas: 3.2.3
+      canvas: 3.2.4
     transitivePeerDependencies:
       - bufferutil
       - supports-color
@@ -15298,7 +15298,7 @@ snapshots:
     dependencies:
       argparse: 2.0.1
 
-  jsdom@26.1.0(canvas@3.2.3)(supports-color@8.1.1):
+  jsdom@26.1.0(canvas@3.2.4)(supports-color@8.1.1):
     dependencies:
       cssstyle: 4.6.0
       data-urls: 5.0.0
@@ -15321,7 +15321,7 @@ snapshots:
       ws: 8.21.3
       xml-name-validator: 5.0.0
     optionalDependencies:
-      canvas: 3.2.3
+      canvas: 3.2.4
     transitivePeerDependencies:
       - bufferutil
       - supports-color
@@ -15866,7 +15866,7 @@ snapshots:
 
   node-abi@3.92.0:
     dependencies:
-      semver: 7.8.5
+      semver: 7.8.6
 
   node-addon-api@7.1.1: {}
 
