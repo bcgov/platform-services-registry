@@ -39,7 +39,14 @@ export const POST = createApiHandler({
         where: {
           type: { in: [TaskType.SIGN_PUBLIC_CLOUD_MOU, TaskType.REVIEW_PUBLIC_CLOUD_MOU] },
           status: { in: [TaskStatus.ASSIGNED, TaskStatus.STARTED] },
-          OR: licencePlates.map((licencePlate) => ({ data: { equals: { licencePlate } } })),
+          OR: [
+            ...licencePlates.map((licencePlate) => ({
+              data: { equals: { licencePlate } },
+            })),
+            ...data.map(({ id, licencePlate }) => ({
+              data: { equals: { licencePlate, billingId: id } },
+            })),
+          ],
         },
         select: {
           id: true,

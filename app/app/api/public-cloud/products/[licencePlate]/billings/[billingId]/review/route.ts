@@ -3,7 +3,7 @@ import { GlobalRole } from '@/constants';
 import createApiHandler from '@/core/api-handler';
 import { logger } from '@/core/logging';
 import prisma from '@/core/prisma';
-import { OkResponse, UnauthorizedResponse } from '@/core/responses';
+import { BadRequestResponse, OkResponse, UnauthorizedResponse } from '@/core/responses';
 import { formatFullName } from '@/helpers/user';
 import { Prisma, RequestType, TaskStatus, TaskType } from '@/prisma/client';
 import { sendAdminCreateRequestEmails } from '@/services/ches/public-cloud';
@@ -28,13 +28,42 @@ export const POST = apiHandler(async ({ pathParams, body, session }) => {
   const { licencePlate, billingId } = pathParams;
   const { decision } = body;
 
-  const assignedTask = await prisma.task.findFirst({
+  const billing = await prisma.publicCloudBilling.findFirst({
+    where: {
+      id: billingId,
+      licencePlate,
+      signed: true,
+      approved: false,
+    },
+  });
+
+  if (!billing) {
+    return BadRequestResponse('invalid billing');
+  }
+
+  let assignedTask = await prisma.task.findFirst({
     where: {
       type: TaskType.REVIEW_PUBLIC_CLOUD_MOU,
       status: { in: [TaskStatus.ASSIGNED, TaskStatus.STARTED] },
-      data: { equals: { licencePlate } },
+      data: { equals: { licencePlate, billingId } },
     },
   });
+
+  if (!assignedTask) {
+    const billingCount = await prisma.publicCloudBilling.count({
+      where: { licencePlate },
+    });
+
+    if (billingCount === 1) {
+      assignedTask = await prisma.task.findFirst({
+        where: {
+          type: TaskType.REVIEW_PUBLIC_CLOUD_MOU,
+          status: { in: [TaskStatus.ASSIGNED, TaskStatus.STARTED] },
+          data: { equals: { licencePlate } },
+        },
+      });
+    }
+  }
 
   if (!assignedTask) {
     return UnauthorizedResponse();
@@ -52,7 +81,17 @@ export const POST = apiHandler(async ({ pathParams, body, session }) => {
     validatePublicCloudNatsCredentials();
   }
 
-  await tasks.close(TaskType.REVIEW_PUBLIC_CLOUD_MOU, { licencePlate, session, decision });
+  const closedCount = await tasks.close(TaskType.REVIEW_PUBLIC_CLOUD_MOU, {
+    taskId: assignedTask.id,
+    licencePlate,
+    billingId,
+    session,
+    decision,
+  });
+
+  if (closedCount === 0) {
+    return UnauthorizedResponse();
+  }
 
   if (decision === 'APPROVE') {
     const billing = await prisma.publicCloudBilling.update({
