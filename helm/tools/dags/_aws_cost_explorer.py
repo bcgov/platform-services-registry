@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import calendar
 
+from _finance_budget import ensure_budget, request_timeout
 from _finance_credentials import AwsBillingCredentials
 
 AWS_LINKED_ACCOUNT_CHUNK = 100
@@ -62,10 +63,18 @@ def fetch_aws_cost_explorer_rows(
     month: int,
     credentials: AwsBillingCredentials,
     linked_account_ids: list[str] | None = None,
+    deadline: float | None = None,
 ) -> list[dict]:
     import boto3
+    from botocore.config import Config
 
-    client = boto3.client("ce", **credentials.client_kwargs())
+    ensure_budget(deadline, "before the AWS_LZA Cost Explorer fetch")
+    config = Config(
+        connect_timeout=request_timeout(deadline, 10),
+        read_timeout=request_timeout(deadline, 60),
+        retries={"max_attempts": 3, "mode": "standard"},
+    )
+    client = boto3.client("ce", config=config, **credentials.client_kwargs())
     start, end, _end_day = period_bounds(year, month)
     rows: list[dict] = []
 
@@ -85,6 +94,7 @@ def fetch_aws_cost_explorer_rows(
                 kwargs["Filter"] = {"Dimensions": {"Key": "LINKED_ACCOUNT", "Values": account_chunk}}
             if token:
                 kwargs["NextPageToken"] = token
+            ensure_budget(deadline, "during the AWS_LZA Cost Explorer fetch")
             response = client.get_cost_and_usage(**kwargs)
             rows.extend(collect_rows(response, year, month))
             token = response.get("NextPageToken")

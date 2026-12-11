@@ -32,6 +32,7 @@ import {
 import { resolveBillingAccountIdentifiers } from '@/services/public-cloud-finance/billing-account-links';
 import { FINANCE_ANOMALY_THRESHOLDS, SPEND_FLAG_RULE_LABELS } from '@/services/public-cloud-finance/constants';
 import { evaluateSpendFlagsForPeriodAndLater } from '@/services/public-cloud-finance/ingest/evaluate-flags';
+import { IngestAlreadyRunningError } from '@/services/public-cloud-finance/ingest/ingest-errors';
 import { acquireIngestLock, releaseIngestLock } from '@/services/public-cloud-finance/ingest/ingest-lock';
 import { loadProductBillingStartByPlate } from '@/services/public-cloud-finance/product-billing-start';
 import { settleAll } from '@/services/public-cloud-finance/settle-all';
@@ -707,15 +708,6 @@ async function attachResolvedSpend(options: {
 
 type UnmatchedLineRow = Awaited<ReturnType<typeof prisma.unmatchedBillingLine.findUniqueOrThrow>>;
 
-/**
- * Re-read candidate lines once their month locks are held. Ingest may have
- * updated or deleted them in between; skip anything gone or resolved elsewhere.
- */
-async function reloadLinesUnderLock(ids: string[], licencePlate: string) {
-  const fresh = await prisma.unmatchedBillingLine.findMany({ where: { id: { in: ids } } });
-  return fresh.filter((row) => !row.resolvedTo || row.resolvedTo === licencePlate);
-}
-
 /** Unresolved lines for the same provider/account (any month), plus the requested line. */
 async function loadAccountLinesToResolve(line: UnmatchedLineRow) {
   const siblings = await prisma.unmatchedBillingLine.findMany({
@@ -746,6 +738,60 @@ function groupLinesByMonth(lines: UnmatchedLineRow[]) {
 }
 
 /** Take every month lock or none. Acquire is create-or-fail, so parallel attempts cannot deadlock. */
+const RESOLVE_LOCK_ATTEMPTS = 3;
+
+/** Fresh read of the requested line plus unresolved lines for its provider/account. */
+async function loadAccountLinesUnderLock(line: UnmatchedLineRow, licencePlate: string) {
+  const rows = await prisma.unmatchedBillingLine.findMany({
+    where: {
+      OR: [
+        { id: line.id },
+        {
+          AND: [
+            unresolvedUnmatchedWhere,
+            {
+              provider: line.provider,
+              accountIdentifier: { equals: line.accountIdentifier, mode: 'insensitive' },
+            },
+          ],
+        },
+      ],
+    },
+  });
+  return rows.filter((row) => !row.resolvedTo || row.resolvedTo === licencePlate);
+}
+
+/**
+ * Lock every month holding lines for this account, then re-query the account
+ * under those locks. An ingest that finished in between may have added lines
+ * (possibly in new months); if a new month appears, release and retry.
+ */
+async function lockAccountLines(
+  line: UnmatchedLineRow,
+  licencePlate: string,
+  attempt = 1,
+): Promise<{ locks: Array<{ id: string }>; rows: UnmatchedLineRow[] }> {
+  const lockedMonths = groupLinesByMonth(await loadAccountLinesToResolve(line));
+  const lockedKeys = new Set(lockedMonths.map((month) => monthKey(month.year, month.month)));
+  const locks = await acquireMonthLocks(line.provider, lockedMonths);
+
+  let rows: UnmatchedLineRow[];
+  try {
+    rows = await loadAccountLinesUnderLock(line, licencePlate);
+  } catch (error) {
+    await settleAll(locks.map((lock) => releaseIngestLock(lock.id)));
+    throw error;
+  }
+  const unlocked = rows.find((row) => !lockedKeys.has(monthKey(row.year, row.month)));
+  if (!unlocked) return { locks, rows };
+
+  await settleAll(locks.map((lock) => releaseIngestLock(lock.id)));
+  if (attempt >= RESOLVE_LOCK_ATTEMPTS) {
+    throw new IngestAlreadyRunningError(line.provider, unlocked.year, unlocked.month);
+  }
+  return lockAccountLines(line, licencePlate, attempt + 1);
+}
+
 async function acquireMonthLocks(provider: Provider, months: Array<{ year: number; month: number }>) {
   const results = await Promise.allSettled(months.map((month) => acquireIngestLock(provider, month)));
   const held = results.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []));
@@ -799,13 +845,8 @@ export async function resolveUnmatchedBillingLine(id: string, licencePlate: stri
     throw new Error('Unmatched line already resolved');
   }
 
-  const candidates = await loadAccountLinesToResolve(line);
-  const locks = await acquireMonthLocks(line.provider, groupLinesByMonth(candidates));
+  const { locks, rows } = await lockAccountLines(line, licencePlate);
   try {
-    const rows = await reloadLinesUnderLock(
-      candidates.map((row) => row.id),
-      licencePlate,
-    );
     if (!rows.some((row) => row.id === line.id)) {
       throw new Error('Unmatched line not found or already resolved');
     }

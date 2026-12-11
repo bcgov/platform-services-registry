@@ -9,6 +9,13 @@ from typing import Callable
 import requests
 from _aws_cost_explorer import fetch_aws_cost_explorer_rows
 from _azure_cost_query import fetch_azure_cost_query_pages
+from _finance_budget import (
+    BUDGET_EXHAUSTED,
+    MIN_PERIOD_BUDGET_SECONDS,
+    BudgetExhaustedError,
+    request_timeout,
+    seconds_left,
+)
 from _finance_credentials import aws_billing_credentials, azure_billing_credentials
 from _keycloak import Keycloak
 
@@ -17,10 +24,6 @@ PERSIST_CONFLICT_STATUS = 409
 PERSIST_CONFLICT_ATTEMPTS = 8
 # The registry route allows 600s; persist also re-evaluates anomaly flags for later FY months.
 PERSIST_TIMEOUT_SECONDS = 540
-# Stop starting new provider-months when less than this is left of the run's time budget.
-MIN_PERIOD_BUDGET_SECONDS = 90
-# Leave this much of the budget for recording results and raising the summary.
-BUDGET_MARGIN_SECONDS = 30
 EMPTY_FETCH_MARKER = "no non-zero rows"
 
 # fetch_rows(provider, year, month, ctx) -> rows. ctx = {"session", "base_url", "headers", "billing_env"}.
@@ -67,18 +70,8 @@ def _conflict_delay_seconds(response: requests.Response, attempt: int) -> float:
     return min(2**attempt, 30)
 
 
-def seconds_left(deadline: float | None) -> float | None:
-    """Seconds until `deadline` (time.monotonic based), or None when the run has no budget."""
-    if deadline is None:
-        return None
-    return deadline - time.monotonic()
-
-
 def _persist_timeout(deadline: float | None) -> float:
-    remaining = seconds_left(deadline)
-    if remaining is None:
-        return PERSIST_TIMEOUT_SECONDS
-    return max(1.0, min(PERSIST_TIMEOUT_SECONDS, remaining - BUDGET_MARGIN_SECONDS))
+    return request_timeout(deadline, PERSIST_TIMEOUT_SECONDS)
 
 
 def post_ingest_lines(
@@ -111,10 +104,11 @@ def _fetch_provider_rows(provider: str, year: int, month: int, ctx: dict | None 
     Credentials come from the DAG's own prefix (TEST_ / PROD_), never shared unprefixed keys.
     """
     billing_env = (ctx or {}).get("billing_env")
+    deadline = (ctx or {}).get("deadline")
     if provider == "AWS_LZA":
-        return fetch_aws_cost_explorer_rows(year, month, aws_billing_credentials(billing_env))
+        return fetch_aws_cost_explorer_rows(year, month, aws_billing_credentials(billing_env), deadline=deadline)
     if provider == "AZURE":
-        return fetch_azure_cost_query_pages(year, month, azure_billing_credentials(billing_env))
+        return fetch_azure_cost_query_pages(year, month, azure_billing_credentials(billing_env), deadline=deadline)
     raise RuntimeError(f"Classic AWS ingest is not supported for real billing data. Use AWS_LZA. Got {provider}.")
 
 
@@ -128,6 +122,8 @@ def _rows_or_fetch_failure(
     fetch = fetch_rows or _fetch_provider_rows
     try:
         return fetch(provider, year, month, ctx or {}), ""
+    except BudgetExhaustedError as error:
+        return None, str(error)[:500]
     except RuntimeError as error:
         if EMPTY_FETCH_MARKER in str(error):
             return _empty_fetch_result(provider, year, month, str(error), (ctx or {}).get("allow_empty_replace", False))
@@ -160,6 +156,17 @@ def _empty_fetch_result(
     )
 
 
+def _budget_too_low(deadline: float | None) -> bool:
+    remaining = seconds_left(deadline)
+    return remaining is not None and remaining < MIN_PERIOD_BUDGET_SECONDS
+
+
+def _skipped(result: dict, when: str) -> dict:
+    result["status"] = "skipped"
+    result["error"] = f"{BUDGET_EXHAUSTED} {when}; it will be retried"
+    return result
+
+
 def _persist_payload(provider: str, year: int, month: int, lines: list[dict], allow_empty_replace: bool) -> dict:
     payload = {"provider": provider, "year": year, "month": month, "lines": lines}
     if allow_empty_replace:
@@ -186,16 +193,17 @@ def _ingest_provider_period(
         "body": "",
         "error": "",
     }
-    remaining = seconds_left((ctx or {}).get("deadline"))
-    if remaining is not None and remaining < MIN_PERIOD_BUDGET_SECONDS:
-        result["status"] = "skipped"
-        result["error"] = "run time budget exhausted before this provider-month; it will be retried"
-        return result
+    deadline = (ctx or {}).get("deadline")
+    if _budget_too_low(deadline):
+        return _skipped(result, "before this provider-month")
     rows, fetch_error = _rows_or_fetch_failure(provider, year, month, fetch_rows, ctx)
     if rows is None:
-        result["status"] = "fetch_failed"
+        result["status"] = "skipped" if fetch_error.startswith(BUDGET_EXHAUSTED) else "fetch_failed"
         result["error"] = fetch_error
         return result
+    # A slow fetch can use up the budget; do not start a save that cannot finish.
+    if _budget_too_low(deadline):
+        return _skipped(result, "after fetching, before saving")
     try:
         lines = _to_ingest_lines(rows)
     except RuntimeError as error:

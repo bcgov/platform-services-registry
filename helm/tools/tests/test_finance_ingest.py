@@ -12,6 +12,8 @@ DAGS = Path(__file__).resolve().parents[1] / "dags"
 if str(DAGS) not in sys.path:
     sys.path.insert(0, str(DAGS))
 
+from _azure_cost_query import _post_azure_cost_query  # noqa: E402
+from _finance_budget import BudgetExhaustedError  # noqa: E402
 from _finance_credentials import (  # noqa: E402
     MissingBillingCredentialsError,
     aws_billing_credentials,
@@ -204,6 +206,51 @@ class TimeBudgetTests(unittest.TestCase):
 
         self.assertEqual(result["status"], "ok")
         self.assertLessEqual(timeouts[0], 270)
+
+
+class FetchBudgetTests(unittest.TestCase):
+    def test_fetch_budget_error_is_recorded_as_skipped(self):
+        session = RecordingSession()
+        ctx = {"deadline": time.monotonic() + 600}
+        with patch("_finance_ingest._fetch_provider_rows", side_effect=BudgetExhaustedError("during the fetch")):
+            result = _ingest_provider_period(session, "http://registry/lines", {}, "AZURE", 2026, 7, ctx=ctx)
+
+        self.assertEqual(result["status"], "skipped")
+        self.assertEqual(session.posts, [])
+
+    def test_slow_fetch_that_uses_the_budget_does_not_start_a_save(self):
+        session = RecordingSession()
+        clock = {"now": 1000.0}
+        ctx = {"deadline": 1600.0}
+        rows = [{"accountIdentifier": "sub-1", "serviceLine": "VM", "amount": 1, "currency": "CAD"}]
+
+        def slow_fetch(provider, year, month, fetch_ctx=None):
+            clock["now"] = 1595.0  # the fetch consumed almost all of the budget
+            return rows
+
+        with (
+            patch("_finance_budget.time.monotonic", side_effect=lambda: clock["now"]),
+            patch("_finance_ingest._fetch_provider_rows", side_effect=slow_fetch),
+        ):
+            result = _ingest_provider_period(session, "http://registry/lines", {}, "AZURE", 2026, 7, ctx=ctx)
+
+        self.assertEqual(result["status"], "skipped")
+        self.assertRegex(result["error"], "before saving")
+        self.assertEqual(session.posts, [])
+
+    def test_azure_query_stops_before_posting_when_budget_is_gone(self):
+        with patch("_azure_cost_query.requests.post") as post:
+            with self.assertRaises(BudgetExhaustedError):
+                _post_azure_cost_query("https://example/query", "token", {}, deadline=time.monotonic() + 5)
+        post.assert_not_called()
+
+    def test_azure_request_timeout_is_capped_by_budget(self):
+        response = DummyResponse()
+        with patch("_azure_cost_query.requests.post", return_value=response) as post:
+            _post_azure_cost_query("https://example/query", "token", {}, deadline=time.monotonic() + 100)
+        # 100s left minus the 30s margin, below the usual 120s request timeout.
+        self.assertLessEqual(post.call_args.kwargs["timeout"], 70)
+        self.assertGreater(post.call_args.kwargs["timeout"], 60)
 
 
 class TriggerTests(unittest.TestCase):

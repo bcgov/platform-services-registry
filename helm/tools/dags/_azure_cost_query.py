@@ -9,6 +9,13 @@ from datetime import datetime, timezone
 import requests
 
 from _aws_cost_explorer import period_bounds
+from _finance_budget import (
+    MIN_PERIOD_BUDGET_SECONDS,
+    BudgetExhaustedError,
+    ensure_budget,
+    request_timeout,
+    seconds_left,
+)
 from _finance_credentials import AzureBillingCredentials
 
 AZURE_COST_MANAGEMENT_SCOPE = "https://management.azure.com/.default"
@@ -197,9 +204,15 @@ def _raise_azure_query_failure(response: requests.Response) -> None:
     raise RuntimeError(f"Azure Cost Management query failed ({status}): {detail}")
 
 
-def _post_azure_cost_query(url: str, access_token: str, body: dict) -> requests.Response:
+def _post_azure_cost_query(
+    url: str,
+    access_token: str,
+    body: dict,
+    deadline: float | None = None,
+) -> requests.Response:
     response = None
     for attempt in range(1, MAX_ATTEMPTS + 1):
+        ensure_budget(deadline, "during the Azure Cost Management fetch")
         response = requests.post(
             url,
             headers={
@@ -208,11 +221,15 @@ def _post_azure_cost_query(url: str, access_token: str, body: dict) -> requests.
                 "ClientType": AZURE_COST_QUERY_CLIENT_TYPE,
             },
             json=body,
-            timeout=120,
+            timeout=request_timeout(deadline, 120),
         )
         if response.ok or response.status_code not in RETRYABLE_STATUS or attempt == MAX_ATTEMPTS:
             break
-        time.sleep(_retry_delay_seconds(response, attempt))
+        delay = _retry_delay_seconds(response, attempt)
+        remaining = seconds_left(deadline)
+        if remaining is not None and remaining - delay < MIN_PERIOD_BUDGET_SECONDS:
+            raise BudgetExhaustedError(f"waiting to retry Azure Cost Management ({response.status_code})")
+        time.sleep(delay)
 
     if response is None:
         raise RuntimeError("Azure Cost Management query produced no response.")
@@ -221,7 +238,12 @@ def _post_azure_cost_query(url: str, access_token: str, body: dict) -> requests.
     return response
 
 
-def fetch_azure_cost_query_pages(year: int, month: int, credentials: AzureBillingCredentials) -> list[dict]:
+def fetch_azure_cost_query_pages(
+    year: int,
+    month: int,
+    credentials: AzureBillingCredentials,
+    deadline: float | None = None,
+) -> list[dict]:
     scope = normalize_azure_cost_scope(credentials.cost_scope)
     if not scope:
         raise RuntimeError("An Azure estate cost scope is required for Azure ingest.")
@@ -232,7 +254,7 @@ def fetch_azure_cost_query_pages(year: int, month: int, credentials: AzureBillin
     rows: list[dict] = []
 
     while url:
-        response = _post_azure_cost_query(url, access_token, body)
+        response = _post_azure_cost_query(url, access_token, body, deadline)
         page_rows, next_link = parse_azure_cost_query_payload(response.json(), year, month)
         rows.extend(page_rows)
         url = next_link or ""

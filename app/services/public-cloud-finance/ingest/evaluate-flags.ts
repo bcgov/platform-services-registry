@@ -5,7 +5,6 @@ import { activeActualSpendWhere } from '../active-spend';
 import { FINANCE_ANOMALY_THRESHOLDS } from '../constants';
 import { settleAll, settleInBatches } from '../settle-all';
 import { isUniqueConstraintError } from './ingest-errors';
-import { elapsedCompleteFyMonths } from './missing-periods';
 import type { BillingPeriod } from './types';
 
 type ServiceLineAmount = {
@@ -267,23 +266,18 @@ export async function evaluateSpendFlagsForPeriod(period: BillingPeriod) {
 }
 
 /**
- * Re-evaluate `period` and every later elapsed FY month that has rollups. Spend
- * changes in one month move later months' month-over-month baselines and
- * service-line history, so ingest, rollback, and unmatched resolution all use this.
+ * Re-evaluate `period` and every later stored month (any fiscal year) that has
+ * rollups. Spend changes in one month move later months' month-over-month
+ * baselines and service-line history, so ingest, rollback, and unmatched
+ * resolution all use this. The open month is skipped by `evaluateSpendFlagsForPeriod`.
  * Months only read their own and the prior month's rollups, so they run in parallel.
  */
 export async function evaluateSpendFlagsForPeriodAndLater(period: BillingPeriod) {
-  const later = elapsedCompleteFyMonths().filter(
-    (month) => month.year > period.year || (month.year === period.year && month.month > period.month),
-  );
-  const withRollups =
-    later.length === 0
-      ? []
-      : await prisma.monthlyProductSpendRollup.findMany({
-          where: { OR: later.map((month) => ({ year: month.year, month: month.month })) },
-          select: { year: true, month: true },
-          distinct: ['year', 'month'],
-        });
+  const withRollups = await prisma.monthlyProductSpendRollup.findMany({
+    where: { OR: [{ year: { gt: period.year } }, { year: period.year, month: { gt: period.month } }] },
+    select: { year: true, month: true },
+    distinct: ['year', 'month'],
+  });
   const [flagsRaised] = await settleAll([
     evaluateSpendFlagsForPeriod(period),
     ...withRollups.map((month) => evaluateSpendFlagsForPeriod({ year: month.year, month: month.month })),

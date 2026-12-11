@@ -157,7 +157,7 @@ Cost Explorer ingest is one monthly `GetCostAndUsage` (account × service), pagi
 
 Subscription IDs come from product metadata, not from secrets.
 
-**Rate limits.** Estate ingest **requires** `{ENV}_FINANCE_AZURE_COST_SCOPE`. If that scope is unset or returns 400/401/403/404, ingest fails instead of walking every subscription. Queries send `ClientType: bcgov-platform-services-registry`, retry 429/5xx, and honor `Retry-After`. The `_test` / `_prod` task `execution_timeout` is 60 minutes (`_dev` 20) with a run time budget two minutes shorter: each save's timeout and 409 retries stay inside it, and provider-months that do not fit are recorded as skipped (the task fails with a summary and the next run picks them up). DAG run conf `allow_empty_replace` must be the JSON boolean `true`. Admins queue the same DAG from the finance snapshot (**Ingest missing months**).
+**Rate limits.** Estate ingest **requires** `{ENV}_FINANCE_AZURE_COST_SCOPE`. If that scope is unset or returns 400/401/403/404, ingest fails instead of walking every subscription. Queries send `ClientType: bcgov-platform-services-registry`, retry 429/5xx, and honor `Retry-After`. The `_test` / `_prod` task `execution_timeout` is 60 minutes (`_dev` 20) with a run time budget two minutes shorter: Cost Explorer / Cost Management requests, their retries and pagination, each save's timeout, and 409 retries all stay inside it, and provider-months that do not fit are recorded as skipped (the task fails with a summary and the next run picks them up). DAG run conf `allow_empty_replace` must be the JSON boolean `true`. Admins queue the same DAG from the finance snapshot (**Ingest missing months**).
 
 ### Airflow → registry auth
 
