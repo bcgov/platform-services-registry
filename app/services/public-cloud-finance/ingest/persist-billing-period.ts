@@ -5,7 +5,7 @@ import { activeActualSpendWhere, unresolvedUnmatchedWhere } from '../active-spen
 import { buildAccountToLicencePlateMap, collectKnownAccountIds } from '../billing-account-links';
 import { loadProductBillingStartByPlate, platesToRollupForPeriod } from '../product-billing-start';
 import { evaluateSpendFlagsForPeriod } from './evaluate-flags';
-import { isUniqueConstraintError } from './ingest-errors';
+import { EmptyReplaceRefusedError, isUniqueConstraintError } from './ingest-errors';
 import { acquireIngestLock, releaseIngestLock } from './ingest-lock';
 import { assertClassicAwsRealIngestAllowed, elapsedCompleteFyMonths } from './missing-periods';
 import { normalizeSourceLines } from './normalize-source-lines';
@@ -26,6 +26,8 @@ export type PersistBillingPeriodOptions = {
   period: BillingPeriod;
   triggeredBy: string;
   lines: SourceBillingLine[];
+  /** Allow an empty line set to supersede existing actuals (admin override). */
+  allowEmptyReplace?: boolean;
 };
 
 export type IngestResult = {
@@ -128,6 +130,102 @@ async function resolveRollupPlates(
   });
 }
 
+function activeLinesForPeriodWhere(provider: Provider, period: BillingPeriod) {
+  return {
+    AND: [activeActualSpendWhere, { provider, year: period.year, month: period.month }],
+  };
+}
+
+/**
+ * Undo one run's ActualSpend writes: delete its rows (pending or active) and
+ * reactivate the rows it superseded, then recompute rollups for the touched plates.
+ * Used to roll back a failed run and to recover a run interrupted by a crash.
+ */
+async function revertRunWrites(provider: Provider, period: BillingPeriod, runId: string) {
+  const runRows = await prisma.actualSpend.findMany({
+    where: { ingestionRunId: runId },
+    select: { id: true, licencePlate: true },
+  });
+  const supersededMarkers = [runId, ...runRows.map((row) => row.id)];
+  const restored = await prisma.actualSpend.findMany({
+    where: {
+      provider,
+      year: period.year,
+      month: period.month,
+      supersededBy: { in: supersededMarkers },
+      NOT: { ingestionRunId: runId },
+    },
+    select: { id: true, licencePlate: true },
+  });
+
+  if (restored.length > 0) {
+    await prisma.actualSpend.updateMany({
+      where: { id: { in: restored.map((row) => row.id) } },
+      data: { supersededBy: null },
+    });
+  }
+  if (runRows.length > 0) {
+    await prisma.actualSpend.deleteMany({ where: { ingestionRunId: runId } });
+  }
+
+  const rollups = await prisma.monthlyProductSpendRollup.findMany({
+    where: { provider, year: period.year, month: period.month },
+    select: { licencePlate: true },
+  });
+  await refreshRollupsForPeriod(provider, period, [
+    ...rollups.map((row) => row.licencePlate),
+    ...restored.map((row) => row.licencePlate),
+    ...runRows.map((row) => row.licencePlate),
+  ]);
+}
+
+/**
+ * A run left RUNNING while we hold the provider/month lock was interrupted (pod
+ * killed mid-write). Revert its writes so the month is back to the last good
+ * generation before this run starts.
+ */
+async function recoverInterruptedRuns(provider: Provider, period: BillingPeriod) {
+  const { periodStart } = periodBounds(period);
+  const stale = await prisma.ingestionRun.findMany({
+    where: { provider, periodStart, status: FinanceIngestionStatus.RUNNING },
+    select: { id: true },
+  });
+  for (const run of stale) {
+    await revertRunWrites(provider, period, run.id);
+    await prisma.ingestionRun.update({
+      where: { id: run.id },
+      data: {
+        status: FinanceIngestionStatus.FAILED,
+        completedAt: new Date(),
+        errorMessage: 'Interrupted before completion; writes reverted by a later run.',
+      },
+    });
+  }
+}
+
+async function assertEmptyReplaceAllowed(options: {
+  provider: Provider;
+  period: BillingPeriod;
+  lines: SourceBillingLine[];
+  allowEmptyReplace?: boolean;
+}) {
+  if (options.lines.length > 0 || options.allowEmptyReplace) return;
+  const existingRows = await prisma.actualSpend.count({
+    where: activeLinesForPeriodWhere(options.provider, options.period),
+  });
+  if (existingRows > 0) {
+    throw new EmptyReplaceRefusedError(options.provider, options.period.year, options.period.month, existingRows);
+  }
+}
+
+/**
+ * Write the new generation, then swap it in:
+ *   1. insert new rows inactive (supersededBy = their own runId, i.e. pending)
+ *   2. supersede the old generation (supersededBy = runId)
+ *   3. activate the new rows (ingestionRunId = runId and supersededBy = runId)
+ * A failure during the (slow) insert leaves the old generation active; the swap is
+ * two quick updates, and `revertRunWrites` undoes a run that fails after it.
+ */
 async function writeMatchedAndSupersede(options: {
   provider: Provider;
   period: BillingPeriod;
@@ -137,26 +235,9 @@ async function writeMatchedAndSupersede(options: {
   const { provider, period, runId, matched } = options;
 
   const existing = await prisma.actualSpend.findMany({
-    where: {
-      AND: [
-        activeActualSpendWhere,
-        {
-          provider,
-          year: period.year,
-          month: period.month,
-        },
-      ],
-    },
+    where: activeLinesForPeriodWhere(provider, period),
     select: { id: true },
   });
-
-  // Supersede first so a crash cannot leave two active generations (double-count).
-  if (existing.length > 0) {
-    await prisma.actualSpend.updateMany({
-      where: { id: { in: existing.map((row) => row.id) } },
-      data: { supersededBy: runId },
-    });
-  }
 
   if (matched.length > 0) {
     await prisma.actualSpend.createMany({
@@ -171,8 +252,21 @@ async function writeMatchedAndSupersede(options: {
         fxRate: line.fxRate,
         fxRateDate: line.fxRateDate,
         ingestionRunId: runId,
-        supersededBy: null,
+        supersededBy: runId,
       })),
+    });
+  }
+
+  if (existing.length > 0) {
+    await prisma.actualSpend.updateMany({
+      where: { id: { in: existing.map((row) => row.id) } },
+      data: { supersededBy: runId },
+    });
+  }
+  if (matched.length > 0) {
+    await prisma.actualSpend.updateMany({
+      where: { ingestionRunId: runId, supersededBy: runId },
+      data: { supersededBy: null },
     });
   }
 
@@ -264,6 +358,7 @@ async function executeIngestRun(options: {
   period: BillingPeriod;
   triggeredBy: string;
   lines: SourceBillingLine[];
+  allowEmptyReplace?: boolean;
 }): Promise<IngestResult> {
   const { provider, period, triggeredBy } = options;
   const { periodStart, periodEnd } = periodBounds(period);
@@ -271,6 +366,9 @@ async function executeIngestRun(options: {
 
   let run: { id: string } | undefined;
   try {
+    await recoverInterruptedRuns(provider, period);
+    await assertEmptyReplaceAllowed(options);
+
     run = await prisma.ingestionRun.create({
       data: {
         provider,
@@ -292,7 +390,7 @@ async function executeIngestRun(options: {
     const { matched, unmatched } = partitionMatchedUnmatched(
       lines,
       accountMap,
-      collectKnownAccountIds(products),
+      collectKnownAccountIds(products, provider),
       collisions,
     );
     const matchedPlates = [...new Set(matched.map((m) => m.licencePlate))];
@@ -329,6 +427,13 @@ async function executeIngestRun(options: {
   } catch (error) {
     if (run) {
       const message = error instanceof Error ? error.message : String(error);
+      try {
+        await revertRunWrites(provider, period, run.id);
+      } catch (revertError) {
+        // Leave the run RUNNING so the next ingest for this month recovers it.
+        logger.error('Failed to revert finance ingest writes', { runId: run.id, error: String(revertError) });
+        throw error;
+      }
       await prisma.ingestionRun.update({
         where: { id: run.id },
         data: {

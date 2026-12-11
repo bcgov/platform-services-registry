@@ -83,8 +83,19 @@ export function isLikelyMonthEndFxRate(rateDate: Date, year: number, month: numb
   );
 }
 
+/** Start of the month after `year`/`month` (UTC). */
+function monthCloseUtc(year: number, month: number) {
+  return new Date(Date.UTC(year, month, 1));
+}
+
+/**
+ * Reuse a stored rate only once it was fetched after the month closed.
+ * A row written while the month was open holds the previous business day's
+ * observation (BoC publishes ~16:30 ET), not the last one for the month, so it is
+ * refreshed once after close and then reused.
+ */
 export function shouldReuseStoredUsdCadRate(
-  existing: { source: string; rateDate: Date } | null,
+  existing: { source: string; rateDate: Date; updatedAt?: Date | null } | null,
   year: number,
   month: number,
   now = new Date(),
@@ -92,6 +103,7 @@ export function shouldReuseStoredUsdCadRate(
   if (!existing || existing.source === 'FINANCE_USD_CAD_RATE') return false;
   const openMonth = year === now.getFullYear() && month === now.getMonth() + 1;
   if (openMonth) return false;
+  if (!existing.updatedAt || existing.updatedAt < monthCloseUtc(year, month)) return false;
   return isLikelyMonthEndFxRate(existing.rateDate, year, month);
 }
 

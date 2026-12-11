@@ -32,7 +32,7 @@ function priorPeriod(period: BillingPeriod): BillingPeriod {
 async function loadFlagEvaluationData(period: BillingPeriod) {
   const prior = priorPeriod(period);
 
-  const [rollups, priorRollups, forecasts, currentLines, historicalServiceLines] = await Promise.all([
+  const [rollups, priorRollups, forecasts, currentLines] = await Promise.all([
     prisma.monthlyProductSpendRollup.findMany({
       where: { year: period.year, month: period.month },
     }),
@@ -46,14 +46,24 @@ async function loadFlagEvaluationData(period: BillingPeriod) {
       where: { year: period.year, month: period.month, ...activeActualSpendWhere },
       select: { licencePlate: true, provider: true, serviceLine: true, amountCad: true },
     }),
-    prisma.actualSpend.findMany({
-      where: {
-        OR: [{ year: { lt: period.year } }, { year: period.year, month: { lt: period.month } }],
-      },
-      select: { licencePlate: true, provider: true, serviceLine: true },
-      distinct: ['licencePlate', 'provider', 'serviceLine'],
-    }),
   ]);
+
+  // Active history for this period's plates only (not the whole ActualSpend collection).
+  const plates = [...new Set(currentLines.map((line) => line.licencePlate))];
+  const historicalServiceLines =
+    plates.length === 0
+      ? []
+      : await prisma.actualSpend.findMany({
+          where: {
+            AND: [
+              activeActualSpendWhere,
+              { licencePlate: { in: plates } },
+              { OR: [{ year: { lt: period.year } }, { year: period.year, month: { lt: period.month } }] },
+            ],
+          },
+          select: { licencePlate: true, provider: true, serviceLine: true },
+          distinct: ['licencePlate', 'provider', 'serviceLine'],
+        });
 
   const priorByKey = new Map(priorRollups.map((r) => [`${r.licencePlate}:${r.provider}`, r.amountCad]));
   const forecastByPlateMonth = new Map<string, number>();
@@ -65,8 +75,9 @@ async function loadFlagEvaluationData(period: BillingPeriod) {
     }
   }
   const seenService = new Set(historicalServiceLines.map((l) => `${l.licencePlate}:${l.provider}:${l.serviceLine}`));
+  const billedBefore = new Set(historicalServiceLines.map((l) => `${l.licencePlate}:${l.provider}`));
 
-  return { rollups, priorByKey, forecastByPlateMonth, currentLines, seenService };
+  return { rollups, priorByKey, forecastByPlateMonth, currentLines, seenService, billedBefore };
 }
 
 function collectMomIncreaseFlags(
@@ -136,10 +147,16 @@ function collectMomAndOverForecastFlags(
   ];
 }
 
-function collectNewServiceLineFlags(
+/**
+ * NEW_SERVICE_LINE only applies once a product has earlier billed history. In a
+ * product's first billed month (including the first-ever ingest) every line is
+ * "new", so flagging them would just flood the anomaly queue.
+ */
+export function collectNewServiceLineFlags(
   period: BillingPeriod,
   currentLines: ServiceLineAmount[],
   seenService: Set<string>,
+  billedBefore: Set<string>,
 ): SpendFlagInput[] {
   const serviceTotals = new Map<string, ServiceLineAmount>();
   for (const line of currentLines) {
@@ -155,6 +172,7 @@ function collectNewServiceLineFlags(
   const flags: SpendFlagInput[] = [];
   for (const [key, line] of serviceTotals) {
     if (seenService.has(key)) continue;
+    if (!billedBefore.has(`${line.licencePlate}:${line.provider}`)) continue;
     if (line.amountCad < FINANCE_ANOMALY_THRESHOLDS.newServiceLineMinCad) continue;
     flags.push({
       licencePlate: line.licencePlate,
@@ -233,11 +251,12 @@ async function applySpendFlagPlan(plan: ReturnType<typeof planSpendFlagReconcile
 export async function evaluateSpendFlagsForPeriod(period: BillingPeriod) {
   if (!shouldEvaluateSpendFlags(period)) return 0;
 
-  const { rollups, priorByKey, forecastByPlateMonth, currentLines, seenService } = await loadFlagEvaluationData(period);
+  const { rollups, priorByKey, forecastByPlateMonth, currentLines, seenService, billedBefore } =
+    await loadFlagEvaluationData(period);
 
   const flags = [
     ...collectMomAndOverForecastFlags(period, rollups, priorByKey, forecastByPlateMonth),
-    ...collectNewServiceLineFlags(period, currentLines, seenService),
+    ...collectNewServiceLineFlags(period, currentLines, seenService, billedBefore),
   ];
 
   const existing = await prisma.spendFlag.findMany({

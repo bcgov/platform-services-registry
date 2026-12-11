@@ -3,8 +3,9 @@ import type { NormalizedBillingLine } from './types';
 
 /**
  * Join billing lines to products. Same-provider collisions stay unmatched.
- * Accounts known only on another provider are skipped so an AWS ingest does
- * not queue LZA accounts (those dollars attach on the LZA ingest).
+ * `knownAccountIds` holds accounts linked on another *ingested* provider; those
+ * lines are skipped because they attach on that provider's ingest. Everything
+ * else that does not match is queued as unmatched, never dropped.
  */
 export function partitionMatchedUnmatched(
   lines: NormalizedBillingLine[],

@@ -82,15 +82,16 @@ export function monthsThrough<T extends { year: number; month: number }>(
   );
 }
 
-/** Rankings/export window: YTD through today, or the closed FY once March is complete. */
+/**
+ * Rankings/export window for the current fiscal year: April through the current
+ * month ('ytd'), or all twelve months April–March ('full-fy'). Months after today
+ * have forecasts but no actuals yet.
+ */
 export function financePeriodMonths(period: 'ytd' | 'full-fy', now = new Date()) {
   const fy = currentFiscalYearBounds(now);
   const fyMonths = fiscalYearMonths(fy.startYear);
-  const ytdMonths = monthsThrough(fyMonths, currentCalendarMonth(now));
-  if (period !== 'full-fy') return ytdMonths;
-  const complete = lastCompleteMonth(now);
-  const fyEnded = complete.year > fy.startYear + 1 || (complete.year === fy.startYear + 1 && complete.month >= 3);
-  return fyEnded ? fyMonths : ytdMonths;
+  if (period === 'full-fy') return fyMonths;
+  return monthsThrough(fyMonths, currentCalendarMonth(now));
 }
 
 /** Chart/export actual: any month that has stored rollups, otherwise complete like-for-like. */

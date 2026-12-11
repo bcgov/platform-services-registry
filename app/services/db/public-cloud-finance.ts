@@ -704,6 +704,70 @@ async function attachResolvedSpend(options: {
   });
 }
 
+type UnmatchedLineRow = Awaited<ReturnType<typeof prisma.unmatchedBillingLine.findUniqueOrThrow>>;
+
+/** Unresolved lines for the same provider/account (any month), plus the requested line. */
+async function loadAccountLinesToResolve(line: UnmatchedLineRow) {
+  const siblings = await prisma.unmatchedBillingLine.findMany({
+    where: {
+      AND: [
+        unresolvedUnmatchedWhere,
+        {
+          provider: line.provider,
+          accountIdentifier: { equals: line.accountIdentifier, mode: 'insensitive' },
+        },
+      ],
+    },
+  });
+  const byId = new Map(siblings.map((row) => [row.id, row]));
+  byId.set(line.id, line);
+  return [...byId.values()];
+}
+
+function groupLinesByMonth(lines: UnmatchedLineRow[]) {
+  const byMonth = new Map<string, { year: number; month: number; lines: UnmatchedLineRow[] }>();
+  for (const row of lines) {
+    const key = monthKey(row.year, row.month);
+    const group = byMonth.get(key) ?? { year: row.year, month: row.month, lines: [] };
+    group.lines.push(row);
+    byMonth.set(key, group);
+  }
+  return [...byMonth.values()].sort((a, b) => a.year - b.year || a.month - b.month);
+}
+
+async function acquireMonthLocks(provider: Provider, months: Array<{ year: number; month: number }>) {
+  const held: Array<{ id: string }> = [];
+  try {
+    for (const month of months) {
+      held.push(await acquireIngestLock(provider, month));
+    }
+    return held;
+  } catch (error) {
+    await Promise.all(held.map((lock) => releaseIngestLock(lock.id)));
+    throw error;
+  }
+}
+
+async function refreshResolvedRollup(licencePlate: string, provider: Provider, year: number, month: number) {
+  const group = await prisma.actualSpend.aggregate({
+    where: {
+      AND: [activeActualSpendWhere, { licencePlate, provider, year, month }],
+    },
+    _sum: { amountCad: true },
+  });
+  const amountCad = group._sum.amountCad ?? 0;
+  await prisma.monthlyProductSpendRollup.upsert({
+    where: { licencePlate_provider_year_month: { licencePlate, provider, year, month } },
+    create: { licencePlate, provider, year, month, amountCad },
+    update: { amountCad },
+  });
+}
+
+/**
+ * Attach an unmatched line to a product. Every other unresolved line for the same
+ * provider/account (other service lines and months) is attached too, because only
+ * the current and last complete months are re-ingested automatically.
+ */
 export async function resolveUnmatchedBillingLine(id: string, licencePlate: string) {
   const line = await prisma.unmatchedBillingLine.findUnique({ where: { id } });
   if (!line) throw new Error('Unmatched line not found');
@@ -726,7 +790,8 @@ export async function resolveUnmatchedBillingLine(id: string, licencePlate: stri
     throw new Error('Unmatched line already resolved');
   }
 
-  const lock = await acquireIngestLock(line.provider, { year: line.year, month: line.month });
+  const months = groupLinesByMonth(await loadAccountLinesToResolve(line));
+  const locks = await acquireMonthLocks(line.provider, months);
   try {
     const links = resolveBillingAccountIdentifiers(product);
     const alreadyLinked = links.some(
@@ -746,51 +811,32 @@ export async function resolveUnmatchedBillingLine(id: string, licencePlate: stri
       });
     }
 
-    await attachResolvedSpend({
-      unmatchedLineId: line.id,
-      licencePlate,
-      provider: line.provider,
-      serviceLine: line.serviceLine,
-      year: line.year,
-      month: line.month,
-      amountCad: line.amountCad,
-      sourceCurrency: line.sourceCurrency,
-      fxRate: line.fxRate,
-      fxRateDate: line.fxRateDate,
-      ingestionRunId: line.ingestionRunId,
-    });
-
-    const group = await prisma.actualSpend.aggregate({
-      where: {
-        AND: [activeActualSpendWhere, { licencePlate, provider: line.provider, year: line.year, month: line.month }],
-      },
-      _sum: { amountCad: true },
-    });
-    await prisma.monthlyProductSpendRollup.upsert({
-      where: {
-        licencePlate_provider_year_month: {
+    for (const group of months) {
+      for (const row of group.lines) {
+        await attachResolvedSpend({
+          unmatchedLineId: row.id,
           licencePlate,
-          provider: line.provider,
-          year: line.year,
-          month: line.month,
-        },
-      },
-      create: {
-        licencePlate,
-        provider: line.provider,
-        year: line.year,
-        month: line.month,
-        amountCad: group._sum.amountCad ?? 0,
-      },
-      update: { amountCad: group._sum.amountCad ?? 0 },
-    });
-
-    await claimUnmatchedLine(line.id, licencePlate, line.resolvedTo);
-    await evaluateSpendFlagsForPeriod({ year: line.year, month: line.month });
+          provider: row.provider,
+          serviceLine: row.serviceLine,
+          year: row.year,
+          month: row.month,
+          amountCad: row.amountCad,
+          sourceCurrency: row.sourceCurrency,
+          fxRate: row.fxRate,
+          fxRateDate: row.fxRateDate,
+          ingestionRunId: row.ingestionRunId,
+        });
+      }
+      await refreshResolvedRollup(licencePlate, line.provider, group.year, group.month);
+      for (const row of group.lines) {
+        await claimUnmatchedLine(row.id, licencePlate, row.resolvedTo);
+      }
+      await evaluateSpendFlagsForPeriod({ year: group.year, month: group.month });
+    }
 
     return prisma.unmatchedBillingLine.findUniqueOrThrow({ where: { id: line.id } });
   } finally {
-    await releaseIngestLock(lock.id);
+    await Promise.all(locks.map((lock) => releaseIngestLock(lock.id)));
   }
 }
 
