@@ -846,9 +846,7 @@ export async function resolveUnmatchedBillingLine(id: string, licencePlate: stri
         }),
       ),
     );
-    await settleAll(
-      months.map((group) => refreshResolvedRollup(licencePlate, line.provider, group.year, group.month)),
-    );
+    await settleAll(months.map((group) => refreshResolvedRollup(licencePlate, line.provider, group.year, group.month)));
     await settleAll(rows.map((row) => claimUnmatchedLine(row.id, licencePlate, row.resolvedTo)));
     // Later months' baselines depend on these months, so re-check from the earliest one onward.
     await evaluateSpendFlagsForPeriodAndLater(months[0]);
