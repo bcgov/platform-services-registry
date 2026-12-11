@@ -32,7 +32,11 @@ with DAG(
             "kc_realm": KEYCLOAK_REALM,
             "kc_client_id": FINANCE_SA_ID,
             "kc_client_secret": FINANCE_SA_SECRET,
+            # Keep saves and retries inside the task timeout; leftover months are retried next run.
+            "time_budget_seconds": 58 * 60,
+            # Reads TEST_FINANCE_AWS_* / TEST_FINANCE_AZURE_* only; see _finance_credentials.
+            "billing_env": "TEST",
         },
-        execution_timeout=timedelta(minutes=20),
+        execution_timeout=timedelta(minutes=60),
         on_failure_callback=lambda context: send_alert(context, context["dag"].dag_id),
     )

@@ -174,6 +174,60 @@ describe('POST /api/public-cloud/finance/unmatched/:id/resolve', () => {
     ]);
   });
 
+  it('attaches every unresolved line for the same account across service lines and months', async () => {
+    await mockSessionByRole(GlobalRole.Admin);
+    const { product, line } = await createResolveFixture();
+    const sibling = (overrides: {
+      serviceLine: string;
+      month: number;
+      amountCad: number;
+      accountIdentifier?: string;
+    }) =>
+      prisma.unmatchedBillingLine.create({
+        data: {
+          provider: Provider.AWS_LZA,
+          accountIdentifier: overrides.accountIdentifier ?? '111122223333',
+          serviceLine: overrides.serviceLine,
+          year: 2026,
+          month: overrides.month,
+          amountCad: overrides.amountCad,
+          sourceCurrency: 'CAD',
+          ingestionRunId: line.ingestionRunId,
+        },
+      });
+    const sameMonth = await sibling({ serviceLine: 'Amazon Simple Storage Service', month: 7, amountCad: 8 });
+    const earlierMonth = await sibling({ serviceLine: 'Amazon Elastic Compute Cloud', month: 6, amountCad: 30 });
+    const otherAccount = await sibling({
+      serviceLine: 'Amazon Elastic Compute Cloud',
+      month: 7,
+      amountCad: 99,
+      accountIdentifier: '999900001111',
+    });
+
+    const res = await postFinanceResolveUnmatched(line.id, product.licencePlate);
+    expect(res.status).toBe(200);
+
+    const resolved = await prisma.unmatchedBillingLine.findMany({
+      where: { id: { in: [line.id, sameMonth.id, earlierMonth.id, otherAccount.id] } },
+      select: { id: true, resolvedTo: true },
+    });
+    const resolvedTo = new Map(resolved.map((row) => [row.id, row.resolvedTo]));
+    expect(resolvedTo.get(line.id)).toBe(product.licencePlate);
+    expect(resolvedTo.get(sameMonth.id)).toBe(product.licencePlate);
+    expect(resolvedTo.get(earlierMonth.id)).toBe(product.licencePlate);
+    expect(resolvedTo.get(otherAccount.id)).toBeNull();
+
+    const rollups = await prisma.monthlyProductSpendRollup.findMany({
+      where: { licencePlate: product.licencePlate, provider: Provider.AWS_LZA },
+      orderBy: { month: 'asc' },
+      select: { month: true, amountCad: true },
+    });
+    expect(rollups).toEqual([
+      { month: 6, amountCad: 30 },
+      { month: 7, amountCad: 50 },
+    ]);
+  });
+
   it('returns 409 when ingest already holds the period lock', async () => {
     await mockSessionByRole(GlobalRole.Admin);
     const { product, line } = await createResolveFixture();

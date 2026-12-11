@@ -80,6 +80,8 @@ export const financeIngestLinesBodySchema = z.object({
   year: z.number().int().min(2000).max(2100),
   month: z.number().int().min(1).max(12),
   lines: z.array(financeIngestLineSchema),
+  /** Allow an empty line set to replace existing actuals (admin override). */
+  allowEmptyReplace: z.boolean().optional(),
 });
 
 export const financeIngestMissingQuerySchema = z.object({

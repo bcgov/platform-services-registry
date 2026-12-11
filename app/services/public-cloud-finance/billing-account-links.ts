@@ -1,4 +1,4 @@
-import { publicCloudEnvironmentKeys, PublicCloudEnvironmentKey } from '@/constants/public-cloud';
+import { isFinanceProvider, publicCloudEnvironmentKeys, PublicCloudEnvironmentKey } from '@/constants/public-cloud';
 import { Provider } from '@/prisma/client';
 import { normalizeStoredAwsLzaAccounts } from '@/services/aws-lza/accounts';
 import { normalizeStoredAzureSubscriptions } from '@/services/azure/subscriptions';
@@ -32,8 +32,12 @@ export function normalizeBillingAccountLinks(links: unknown): BillingAccountLink
 }
 
 /**
- * Resolve account/subscription identifiers used for spend join.
- * Prefers billingAccountLinks; falls back to AWS_LZA awsAccounts or Azure azureSubscriptions.
+ * Resolve account/subscription identifiers used for spend join: explicit
+ * billingAccountLinks plus the provisioned AWS_LZA awsAccounts / Azure
+ * azureSubscriptions, de-duplicated (links win on conflicts).
+ *
+ * Native accounts are always included so an account provisioned after an admin
+ * resolves an unmatched line (which writes billingAccountLinks) still matches.
  * Classic AWS has no native account field — links only.
  */
 export function resolveBillingAccountIdentifiers(product: {
@@ -42,9 +46,19 @@ export function resolveBillingAccountIdentifiers(product: {
   awsAccounts?: unknown;
   azureSubscriptions?: unknown;
 }): BillingAccountLink[] {
-  const fromLinks = normalizeBillingAccountLinks(product.billingAccountLinks);
-  if (fromLinks.length > 0) return fromLinks;
+  const merged = new Map<string, BillingAccountLink>();
+  for (const link of [...normalizeBillingAccountLinks(product.billingAccountLinks), ...nativeAccountLinks(product)]) {
+    const key = accountJoinKey(link.provider, link.accountIdentifier);
+    if (!merged.has(key)) merged.set(key, link);
+  }
+  return [...merged.values()];
+}
 
+function nativeAccountLinks(product: {
+  provider: Provider;
+  awsAccounts?: unknown;
+  azureSubscriptions?: unknown;
+}): BillingAccountLink[] {
   if (product.provider === Provider.AWS_LZA) {
     return normalizeStoredAwsLzaAccounts(product.awsAccounts).map((account) => ({
       provider: Provider.AWS_LZA,
@@ -68,6 +82,12 @@ export function accountJoinKey(provider: Provider, accountIdentifier: string) {
   return `${provider}:${accountIdentifier.trim().toLowerCase()}`;
 }
 
+/**
+ * Account IDs that belong to another ingested provider. Lines for these are
+ * skipped by `ingestProvider` because they attach on that provider's own ingest.
+ * Classic AWS is never ingested, so its links are not "known" (otherwise those
+ * dollars would disappear instead of reaching the unmatched queue).
+ */
 export function collectKnownAccountIds(
   products: Array<{
     provider: Provider;
@@ -75,10 +95,12 @@ export function collectKnownAccountIds(
     awsAccounts?: unknown;
     azureSubscriptions?: unknown;
   }>,
+  ingestProvider?: Provider,
 ): Set<string> {
   const ids = new Set<string>();
   for (const product of products) {
     for (const link of resolveBillingAccountIdentifiers(product)) {
+      if (!isFinanceProvider(link.provider) || link.provider === ingestProvider) continue;
       ids.add(link.accountIdentifier.trim().toLowerCase());
     }
   }

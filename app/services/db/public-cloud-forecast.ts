@@ -8,6 +8,8 @@ import {
   shortMonthLabel,
   sumMonthlyValues,
   aggregateMonthlyActualsFromProducts,
+  providersWithoutActuals,
+  varianceForecastTotalsFromProducts,
   type FiscalYearChunk,
   type MonthlyValue,
 } from '@/components/public-cloud/forecast/forecast-grid-utils';
@@ -149,7 +151,7 @@ function appendProductMonthRows(
 
 function appendCurrencyTotalRows(
   rows: ForecastExportRow[],
-  group: { currency: 'CAD'; monthlyActuals: Array<number | null> },
+  group: { currency: 'CAD'; monthlyActuals: Array<number | null>; varianceMonthlyTotals: MonthlyValue[] },
   providers: string,
   fyChunk: FiscalYearChunk,
   includeActuals: boolean,
@@ -157,6 +159,7 @@ function appendCurrencyTotalRows(
   for (let i = 0; i < fyChunk.months.length; i++) {
     const month = fyChunk.months[i];
     const actual = includeActuals ? group.monthlyActuals[fyChunk.startIndex + i] : null;
+    const varianceForecast = group.varianceMonthlyTotals[fyChunk.startIndex + i]?.amount ?? 0;
     rows.push({
       Level: 'Currency total',
       'Licence plate': '',
@@ -165,7 +168,7 @@ function appendCurrencyTotalRows(
       Providers: providers,
       ...exportMonthColumns(month, fyChunk.label),
       Forecast: month.amount,
-      ...(includeActuals ? { Actual: actual ?? '', Variance: exportVariance(month.amount, actual) } : {}),
+      ...(includeActuals ? { Actual: actual ?? '', Variance: exportVariance(varianceForecast, actual) } : {}),
     });
   }
 }
@@ -262,6 +265,10 @@ export async function getPlatformForecastSummary(options?: {
         productCount: group.productCount,
         forecastCount: group.forecastCount,
         monthlyTotals,
+        /** Forecast for products that can have actuals; use for estate variance. */
+        varianceMonthlyTotals: varianceForecastTotalsFromProducts(group.products, group.currency),
+        /** Providers in this group with no ingested actuals (classic AWS). */
+        providersWithoutActuals: providersWithoutActuals(group.providers),
         monthlyActuals,
         hasActuals: includeActuals && monthlyActuals.some((amount) => amount != null),
         products: group.products,

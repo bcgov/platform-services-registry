@@ -17,11 +17,14 @@ import {
 import FinanceQueryError from '@/components/public-cloud/finance/FinanceQueryError';
 import {
   aggregateMonthlyActualsFromProducts,
+  providersWithoutActuals,
+  varianceForecastTotalsFromProducts,
   aggregateMonthlyTotalsFromProducts,
   FISCAL_FORECAST_HORIZON_MONTHS,
   fiscalYearChunkHasOptionalMonths,
   formatForecastAmount,
   formatForecastProviderLabel,
+  formatForecastProviderList,
   getFiscalYearChunks,
   getFiscalYearTotalSummary,
   getProviderSpendLabel,
@@ -163,13 +166,18 @@ function otherRowResiduals(
   fyChunk: FiscalYearChunk,
   visibleProducts: PlatformForecastProduct[],
   actuals: Array<number | null | undefined>,
+  varianceForecasts: MonthlyValue[],
 ) {
-  const forecasts = fyChunk.months.map((month, i) => {
-    const visibleTotal = visibleProducts.reduce((sum, product) => {
+  // Residual forecast is like-for-like with residual actuals: only products that can have actuals.
+  const actualScopeVisible = visibleProducts.filter(
+    (product) => providersWithoutActuals([product.provider]).length === 0,
+  );
+  const forecasts = fyChunk.months.map((_, i) => {
+    const visibleTotal = actualScopeVisible.reduce((sum, product) => {
       if (!product.hasForecast) return sum;
       return sum + (product.monthlyTotals[fyChunk.startIndex + i]?.amount ?? 0);
     }, 0);
-    return month.amount - visibleTotal;
+    return (varianceForecasts[fyChunk.startIndex + i]?.amount ?? 0) - visibleTotal;
   });
   const residualActuals = fyChunk.months.map((_, i) => {
     const estate = actuals[fyChunk.startIndex + i];
@@ -215,6 +223,11 @@ function PlatformForecastGrid({
   const monthlyActuals = useFullGroupTotals
     ? group.monthlyActuals
     : aggregateMonthlyActualsFromProducts(providerFilteredProducts, monthlyTotals);
+
+  const varianceForecasts = useFullGroupTotals
+    ? (group.varianceMonthlyTotals as MonthlyValue[])
+    : varianceForecastTotalsFromProducts(providerFilteredProducts, group.currency);
+  const actualsExclude = providersWithoutActuals(activeProviders);
 
   const values = monthlyTotals;
   const actuals = monthlyActuals;
@@ -378,11 +391,13 @@ function PlatformForecastGrid({
           const fySummary = getFiscalYearTotalSummary(fyChunk);
           const hasOptional = fiscalYearChunkHasOptionalMonths(fyChunk);
           const other =
-            showOtherRow && showActualVariance ? otherRowResiduals(fyChunk, visibleProducts, actuals) : null;
+            showOtherRow && showActualVariance
+              ? otherRowResiduals(fyChunk, visibleProducts, actuals, varianceForecasts)
+              : null;
           const yearLikeForLike = elapsedLikeForLikeTotals(
             fyChunk.months,
             fyChunk.months.map((_, i) => actuals[fyChunk.startIndex + i]),
-            fyChunk.months.map((month) => month.amount),
+            fyChunk.months.map((_, i) => varianceForecasts[fyChunk.startIndex + i]?.amount ?? 0),
           );
 
           return (
@@ -649,6 +664,11 @@ function PlatformForecastGrid({
                         <tr className={showProducts ? 'bg-amber-50/20 font-semibold' : ''}>
                           <td className="px-3 py-2 text-gray-700 sticky left-0 bg-inherit border-r border-gray-100">
                             {showProducts ? 'Actual total' : 'Actual'}
+                            {actualsExclude.length > 0 && (
+                              <div className="text-[10px] font-normal text-gray-500">
+                                excl. {formatForecastProviderList(actualsExclude)} (not ingested)
+                              </div>
+                            )}
                           </td>
                           {fyChunk.months.map((v, i) => {
                             const amount = actuals[fyChunk.startIndex + i];
@@ -674,7 +694,10 @@ function PlatformForecastGrid({
                             {showProducts ? 'Variance total' : 'Variance'}
                           </td>
                           {fyChunk.months.map((v, i) => {
-                            const variance = calculateVariance(actuals[fyChunk.startIndex + i], v.amount);
+                            const variance = calculateVariance(
+                              actuals[fyChunk.startIndex + i],
+                              varianceForecasts[fyChunk.startIndex + i]?.amount ?? 0,
+                            );
                             return (
                               <td
                                 key={`var-total-${monthKey(v.year, v.month)}`}

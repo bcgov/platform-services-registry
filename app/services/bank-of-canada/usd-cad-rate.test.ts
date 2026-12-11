@@ -133,4 +133,31 @@ describe('fetchUsdCadExchangeRateForMonth', () => {
       expect.any(Object),
     );
   });
+
+  it('does not reuse a value cached before the month closed once it has closed', async () => {
+    const response = (date: string, rate: string) => ({
+      ok: true,
+      json: async () => ({ observations: [{ d: date, FXUSDCAD: { v: rate } }] }),
+    });
+    const fetchImpl = jest
+      .fn()
+      .mockResolvedValueOnce(response('2026-11-27', '1.3900'))
+      .mockResolvedValueOnce(response('2026-11-30', '1.4000'));
+    const nowSpy = jest.spyOn(Date, 'now');
+    try {
+      const openNow = new Date('2026-11-30T21:00:00Z');
+      nowSpy.mockReturnValue(openNow.getTime());
+      const open = await fetchUsdCadExchangeRateForMonth(2026, 11, fetchImpl as unknown as typeof fetch, openNow);
+      expect(open.date).toBe('2026-11-27');
+
+      // Within the 6h cache TTL, but the month has now closed.
+      const closedNow = new Date('2026-12-01T00:05:00Z');
+      nowSpy.mockReturnValue(closedNow.getTime());
+      const closed = await fetchUsdCadExchangeRateForMonth(2026, 11, fetchImpl as unknown as typeof fetch, closedNow);
+      expect(closed.date).toBe('2026-11-30');
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
 });

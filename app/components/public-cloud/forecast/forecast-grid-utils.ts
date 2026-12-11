@@ -1,4 +1,4 @@
-import { getProviderLabel } from '@/constants/public-cloud';
+import { getProviderLabel, isFinanceProvider } from '@/constants/public-cloud';
 
 export type MonthlyValue = {
   year: number;
@@ -615,12 +615,23 @@ function existedDuringMonth(existedAt: string | Date | null | undefined, year: n
   return year > startYear || (year === startYear && month >= startMonth);
 }
 
+/** Classic AWS is never ingested, so it can never have actuals. */
+function canHaveActuals(product: { provider?: string }) {
+  return !product.provider || isFinanceProvider(product.provider);
+}
+
 /**
  * Sum product monthlyActuals aligned to the fiscal horizon. A month is null when
  * any product that existed that month is missing a rollup (unknown, not CA$0).
+ * Products on providers without actuals (classic AWS) are left out, otherwise
+ * they would blank every estate month.
  */
 export function aggregateMonthlyActualsFromProducts(
-  products: Array<{ monthlyActuals: Array<number | null>; billingStartedAt?: string | Date | null }>,
+  products: Array<{
+    monthlyActuals: Array<number | null>;
+    billingStartedAt?: string | Date | null;
+    provider?: string;
+  }>,
   months: Array<{ year: number; month: number }>,
 ): Array<number | null> {
   return months.map((month, index) => {
@@ -628,6 +639,7 @@ export function aggregateMonthlyActualsFromProducts(
     let expected = false;
     let missing = false;
     for (const product of products) {
+      if (!canHaveActuals(product)) continue;
       if (!existedDuringMonth(product.billingStartedAt, month.year, month.month)) continue;
       expected = true;
       const amount = product.monthlyActuals[index];
@@ -640,4 +652,20 @@ export function aggregateMonthlyActualsFromProducts(
     if (!expected || missing) return null;
     return sum;
   });
+}
+
+/**
+ * Forecast totals for the products that can have actuals (AWS LZA + Azure), so
+ * estate variance compares like with like when classic AWS forecasts are present.
+ */
+export function varianceForecastTotalsFromProducts(
+  products: { monthlyTotals: MonthlyValue[]; hasForecast?: boolean; provider?: string }[],
+  currency: 'CAD' = 'CAD',
+): MonthlyValue[] {
+  return aggregateMonthlyTotalsFromProducts(products.filter(canHaveActuals), currency, true);
+}
+
+/** Providers in `providers` whose spend is not ingested (shown as a note beside actuals). */
+export function providersWithoutActuals(providers: Iterable<string>): string[] {
+  return [...providers].filter((provider) => !isFinanceProvider(provider)).sort((a, b) => a.localeCompare(b));
 }
