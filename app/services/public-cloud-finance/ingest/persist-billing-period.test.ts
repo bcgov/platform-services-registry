@@ -3,7 +3,7 @@ import { getRandomOrganization } from '@/helpers/mock-resources/core';
 import { mockNoRoleUsers } from '@/helpers/mock-users';
 import { DB_DATA } from '@/jest.mock';
 import { FinanceIngestionStatus, ProjectStatus, Provider } from '@/prisma/client';
-import { evaluateSpendFlagsForPeriod } from './evaluate-flags';
+import { evaluateSpendFlagsForPeriodAndLater } from './evaluate-flags';
 import { EmptyReplaceRefusedError } from './ingest-errors';
 import { persistBillingPeriod } from './persist-billing-period';
 
@@ -15,7 +15,7 @@ jest.mock('@/services/public-cloud-finance/monthly-fx-rate', () => ({
 }));
 
 jest.mock('./evaluate-flags', () => ({
-  evaluateSpendFlagsForPeriod: jest.fn().mockResolvedValue(0),
+  evaluateSpendFlagsForPeriodAndLater: jest.fn().mockResolvedValue(0),
 }));
 
 const owner = mockNoRoleUsers[0];
@@ -263,7 +263,7 @@ describe('persistBillingPeriod', () => {
     const product = await createLinkedProduct(account);
     await persistLines(Provider.AWS_LZA, at, account, 40);
 
-    (evaluateSpendFlagsForPeriod as jest.Mock).mockRejectedValueOnce(new Error('flag evaluation exploded'));
+    (evaluateSpendFlagsForPeriodAndLater as jest.Mock).mockRejectedValueOnce(new Error('flag evaluation exploded'));
     await expect(persistLines(Provider.AWS_LZA, at, account, 75)).rejects.toThrow('flag evaluation exploded');
 
     expect(await activeAmounts(product.licencePlate, at)).toEqual([40]);
@@ -341,7 +341,7 @@ describe('persistBillingPeriod', () => {
     const product = await createLinkedProduct(account);
     const strayAccount = nextAccount('9999');
 
-    (evaluateSpendFlagsForPeriod as jest.Mock).mockRejectedValueOnce(new Error('first load exploded'));
+    (evaluateSpendFlagsForPeriodAndLater as jest.Mock).mockRejectedValueOnce(new Error('first load exploded'));
     await expect(
       persistBillingPeriod({
         provider: Provider.AWS_LZA,
@@ -362,7 +362,7 @@ describe('persistBillingPeriod', () => {
       }),
     ).toBe(0);
     // Flags are re-evaluated after the rollback (first call rejected, retry after restore).
-    expect((evaluateSpendFlagsForPeriod as jest.Mock).mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect((evaluateSpendFlagsForPeriodAndLater as jest.Mock).mock.calls.length).toBeGreaterThanOrEqual(2);
   });
 
   it('restores unmatched rows that a failed run updated or removed', async () => {
@@ -379,7 +379,7 @@ describe('persistBillingPeriod', () => {
       ],
     });
 
-    (evaluateSpendFlagsForPeriod as jest.Mock).mockRejectedValueOnce(new Error('second load exploded'));
+    (evaluateSpendFlagsForPeriodAndLater as jest.Mock).mockRejectedValueOnce(new Error('second load exploded'));
     await expect(
       persistBillingPeriod({
         provider: Provider.AWS_LZA,

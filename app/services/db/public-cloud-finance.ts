@@ -31,9 +31,10 @@ import {
 } from '@/services/public-cloud-finance/active-spend';
 import { resolveBillingAccountIdentifiers } from '@/services/public-cloud-finance/billing-account-links';
 import { FINANCE_ANOMALY_THRESHOLDS, SPEND_FLAG_RULE_LABELS } from '@/services/public-cloud-finance/constants';
-import { evaluateSpendFlagsForPeriod } from '@/services/public-cloud-finance/ingest/evaluate-flags';
+import { evaluateSpendFlagsForPeriodAndLater } from '@/services/public-cloud-finance/ingest/evaluate-flags';
 import { acquireIngestLock, releaseIngestLock } from '@/services/public-cloud-finance/ingest/ingest-lock';
 import { loadProductBillingStartByPlate } from '@/services/public-cloud-finance/product-billing-start';
+import { settleAll } from '@/services/public-cloud-finance/settle-all';
 
 export type ProviderFilter = FinanceProviderFilter;
 
@@ -750,7 +751,7 @@ async function acquireMonthLocks(provider: Provider, months: Array<{ year: numbe
   const held = results.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []));
   const failure = results.find((result): result is PromiseRejectedResult => result.status === 'rejected');
   if (failure) {
-    await Promise.all(held.map((lock) => releaseIngestLock(lock.id)));
+    await settleAll(held.map((lock) => releaseIngestLock(lock.id)));
     throw failure.reason;
   }
   return held;
@@ -828,7 +829,7 @@ export async function resolveUnmatchedBillingLine(id: string, licencePlate: stri
       });
     }
 
-    await Promise.all(
+    await settleAll(
       rows.map((row) =>
         attachResolvedSpend({
           unmatchedLineId: row.id,
@@ -845,15 +846,16 @@ export async function resolveUnmatchedBillingLine(id: string, licencePlate: stri
         }),
       ),
     );
-    await Promise.all(
+    await settleAll(
       months.map((group) => refreshResolvedRollup(licencePlate, line.provider, group.year, group.month)),
     );
-    await Promise.all(rows.map((row) => claimUnmatchedLine(row.id, licencePlate, row.resolvedTo)));
-    await Promise.all(months.map((group) => evaluateSpendFlagsForPeriod({ year: group.year, month: group.month })));
+    await settleAll(rows.map((row) => claimUnmatchedLine(row.id, licencePlate, row.resolvedTo)));
+    // Later months' baselines depend on these months, so re-check from the earliest one onward.
+    await evaluateSpendFlagsForPeriodAndLater(months[0]);
 
     return prisma.unmatchedBillingLine.findUniqueOrThrow({ where: { id: line.id } });
   } finally {
-    await Promise.all(locks.map((lock) => releaseIngestLock(lock.id)));
+    await settleAll(locks.map((lock) => releaseIngestLock(lock.id)));
   }
 }
 

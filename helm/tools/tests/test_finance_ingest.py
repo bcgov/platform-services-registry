@@ -1,5 +1,6 @@
 import os
 import sys
+import time
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
@@ -20,7 +21,9 @@ from _finance_ingest import (  # noqa: E402
     _ingest_provider_period,
     _raise_if_provider_failures,
     _rows_or_fetch_failure,
+    _persist_timeout,
     _to_ingest_lines,
+    allow_empty_replace_from_conf,
     current_calendar_month,
     previous_complete_month,
     trigger_finance_ingest,
@@ -156,6 +159,51 @@ class ProviderIsolationTests(unittest.TestCase):
         self.assertRegex(aws["error"], r"ReadTimeout")
         self.assertEqual(azure["status"], "persist_failed")
         self.assertEqual(len(session.posts), 2)
+
+
+class AllowEmptyReplaceConfTests(unittest.TestCase):
+    def test_only_literal_true_enables_override(self):
+        self.assertTrue(allow_empty_replace_from_conf({"allow_empty_replace": True}))
+        for value in ("false", "true", 1, "yes", None, False):
+            self.assertFalse(allow_empty_replace_from_conf({"allow_empty_replace": value}), value)
+        self.assertFalse(allow_empty_replace_from_conf({}))
+        self.assertFalse(allow_empty_replace_from_conf(None))
+
+
+class TimeBudgetTests(unittest.TestCase):
+    def test_exhausted_budget_skips_without_fetching_or_posting(self):
+        session = RecordingSession()
+        ctx = {"deadline": time.monotonic() + 10}
+        with patch("_finance_ingest._fetch_provider_rows") as fetch:
+            result = _ingest_provider_period(session, "http://registry/lines", {}, "AZURE", 2026, 7, ctx=ctx)
+
+        fetch.assert_not_called()
+        self.assertEqual(result["status"], "skipped")
+        self.assertEqual(session.posts, [])
+        with self.assertRaisesRegex(RuntimeError, "AZURE 2026-7"):
+            _raise_if_provider_failures([result])
+
+    def test_persist_timeout_is_capped_by_remaining_budget(self):
+        self.assertEqual(_persist_timeout(None), 540)
+        capped = _persist_timeout(time.monotonic() + 200)
+        self.assertLessEqual(capped, 170)
+        self.assertGreater(capped, 160)
+
+    def test_post_passes_budgeted_timeout(self):
+        timeouts = []
+
+        class TimeoutSession(RecordingSession):
+            def post(self, url, headers=None, json=None, timeout=None):
+                timeouts.append(timeout)
+                return super().post(url, headers=headers, json=json, timeout=timeout)
+
+        rows = [{"accountIdentifier": "sub-1", "serviceLine": "VM", "amount": 1, "currency": "CAD"}]
+        ctx = {"deadline": time.monotonic() + 300}
+        with patch("_finance_ingest._fetch_provider_rows", return_value=rows):
+            result = _ingest_provider_period(TimeoutSession(), "http://registry/lines", {}, "AZURE", 2026, 7, ctx=ctx)
+
+        self.assertEqual(result["status"], "ok")
+        self.assertLessEqual(timeouts[0], 270)
 
 
 class TriggerTests(unittest.TestCase):

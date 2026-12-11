@@ -17,6 +17,10 @@ PERSIST_CONFLICT_STATUS = 409
 PERSIST_CONFLICT_ATTEMPTS = 8
 # The registry route allows 600s; persist also re-evaluates anomaly flags for later FY months.
 PERSIST_TIMEOUT_SECONDS = 540
+# Stop starting new provider-months when less than this is left of the run's time budget.
+MIN_PERIOD_BUDGET_SECONDS = 90
+# Leave this much of the budget for recording results and raising the summary.
+BUDGET_MARGIN_SECONDS = 30
 EMPTY_FETCH_MARKER = "no non-zero rows"
 
 # fetch_rows(provider, year, month, ctx) -> rows. ctx = {"session", "base_url", "headers", "billing_env"}.
@@ -63,20 +67,41 @@ def _conflict_delay_seconds(response: requests.Response, attempt: int) -> float:
     return min(2**attempt, 30)
 
 
+def seconds_left(deadline: float | None) -> float | None:
+    """Seconds until `deadline` (time.monotonic based), or None when the run has no budget."""
+    if deadline is None:
+        return None
+    return deadline - time.monotonic()
+
+
+def _persist_timeout(deadline: float | None) -> float:
+    remaining = seconds_left(deadline)
+    if remaining is None:
+        return PERSIST_TIMEOUT_SECONDS
+    return max(1.0, min(PERSIST_TIMEOUT_SECONDS, remaining - BUDGET_MARGIN_SECONDS))
+
+
 def post_ingest_lines(
     session: requests.Session,
     url: str,
     headers: dict,
     payload: dict,
-    timeout: int = PERSIST_TIMEOUT_SECONDS,
+    deadline: float | None = None,
 ):
-    """POST persist; retry 409 while another run holds the provider/month lock."""
-    response = session.post(url, headers=headers, json=payload, timeout=timeout)
+    """POST persist; retry 409 while another run holds the provider/month lock.
+
+    Each attempt's timeout and every retry wait stay inside the run's time budget.
+    """
+    response = session.post(url, headers=headers, json=payload, timeout=_persist_timeout(deadline))
     for attempt in range(1, PERSIST_CONFLICT_ATTEMPTS):
         if response.status_code != PERSIST_CONFLICT_STATUS:
             return response
-        time.sleep(_conflict_delay_seconds(response, attempt))
-        response = session.post(url, headers=headers, json=payload, timeout=timeout)
+        delay = _conflict_delay_seconds(response, attempt)
+        remaining = seconds_left(deadline)
+        if remaining is not None and remaining - delay < MIN_PERIOD_BUDGET_SECONDS:
+            return response
+        time.sleep(delay)
+        response = session.post(url, headers=headers, json=payload, timeout=_persist_timeout(deadline))
     return response
 
 
@@ -161,6 +186,11 @@ def _ingest_provider_period(
         "body": "",
         "error": "",
     }
+    remaining = seconds_left((ctx or {}).get("deadline"))
+    if remaining is not None and remaining < MIN_PERIOD_BUDGET_SECONDS:
+        result["status"] = "skipped"
+        result["error"] = "run time budget exhausted before this provider-month; it will be retried"
+        return result
     rows, fetch_error = _rows_or_fetch_failure(provider, year, month, fetch_rows, ctx)
     if rows is None:
         result["status"] = "fetch_failed"
@@ -178,6 +208,7 @@ def _ingest_provider_period(
             url,
             headers,
             _persist_payload(provider, year, month, lines, (ctx or {}).get("allow_empty_replace", False)),
+            deadline=(ctx or {}).get("deadline"),
         )
     except requests.RequestException as error:
         # Record and continue so one slow persist does not skip the remaining providers/months.
@@ -226,6 +257,11 @@ def _dag_run_conf() -> dict:
         return {}
 
 
+def allow_empty_replace_from_conf(conf: dict | None) -> bool:
+    """Destructive override: only the literal JSON boolean `true` enables it (not "false", 1, "yes")."""
+    return isinstance(conf, dict) and conf.get("allow_empty_replace") is True
+
+
 def backfill_periods(through_year: int, through_month: int, conf: dict | None = None) -> list[dict] | None:
     payload = conf if conf is not None else _dag_run_conf()
     start = payload.get("backfill_from") if isinstance(payload, dict) else None
@@ -242,6 +278,7 @@ def trigger_finance_ingest(
     kc_client_secret: str,
     fetch_rows: FetchRows | None = None,
     billing_env: str | None = None,
+    time_budget_seconds: float | None = None,
 ):
     """
     Ingest the current (partial) month and last complete month, plus any earlier FY
@@ -249,7 +286,13 @@ def trigger_finance_ingest(
 
     `fetch_rows` defaults to the real cloud billing APIs using `billing_env`'s prefixed
     credentials (TEST / PROD); the dev DAG passes a generator instead.
+
+    `time_budget_seconds` should be a little under the task's execution_timeout. Saves
+    and retries stay inside it, and provider-months that do not fit are recorded as
+    skipped (the task then fails with a summary and the next run picks them up)
+    instead of Airflow killing the task mid-run.
     """
+    deadline = time.monotonic() + time_budget_seconds if time_budget_seconds else None
     if not kc_client_id or not kc_client_secret:
         raise ValueError("Keycloak service account client id/secret are required for finance ingest")
     if fetch_rows is None and not billing_env:
@@ -285,7 +328,8 @@ def trigger_finance_ingest(
         "base_url": base_url,
         "headers": headers,
         "billing_env": billing_env,
-        "allow_empty_replace": bool(_dag_run_conf().get("allow_empty_replace")),
+        "allow_empty_replace": allow_empty_replace_from_conf(_dag_run_conf()),
+        "deadline": deadline,
     }
     results = []
     lines_url = f"{base_url.rstrip('/')}/api/public-cloud/finance/ingest/lines"

@@ -4,10 +4,11 @@ import { FinanceIngestionStatus, Provider } from '@/prisma/client';
 import { activeActualSpendWhere, unresolvedUnmatchedWhere } from '../active-spend';
 import { buildAccountToLicencePlateMap, collectKnownAccountIds } from '../billing-account-links';
 import { loadProductBillingStartByPlate, platesToRollupForPeriod } from '../product-billing-start';
-import { evaluateSpendFlagsForPeriod } from './evaluate-flags';
+import { settleAll, settleInBatches } from '../settle-all';
+import { evaluateSpendFlagsForPeriodAndLater } from './evaluate-flags';
 import { EmptyReplaceRefusedError, isUniqueConstraintError } from './ingest-errors';
 import { acquireIngestLock, releaseIngestLock } from './ingest-lock';
-import { assertClassicAwsRealIngestAllowed, elapsedCompleteFyMonths } from './missing-periods';
+import { assertClassicAwsRealIngestAllowed } from './missing-periods';
 import { normalizeSourceLines } from './normalize-source-lines';
 import { partitionMatchedUnmatched } from './partition-lines';
 import type { BillingPeriod, NormalizedBillingLine, SourceBillingLine } from './types';
@@ -15,10 +16,9 @@ import { planUnmatchedReconcile } from './unmatched-reconcile';
 
 const WRITE_BATCH_SIZE = 25;
 
-async function mapInBatches<T>(items: T[], fn: (item: T) => Promise<unknown>) {
-  for (let index = 0; index < items.length; index += WRITE_BATCH_SIZE) {
-    await Promise.all(items.slice(index, index + WRITE_BATCH_SIZE).map(fn));
-  }
+/** Batched writes; every write in a batch settles before an error reaches rollback. */
+function mapInBatches<T>(items: T[], fn: (item: T) => Promise<unknown>) {
+  return settleInBatches(items, WRITE_BATCH_SIZE, fn);
 }
 
 export type PersistBillingPeriodOptions = {
@@ -245,7 +245,7 @@ async function rollbackFailedRun(provider: Provider, period: BillingPeriod, runI
   await revertRunRows(provider, period, runId);
   await restoreRollups(provider, period, state.rollupPlatesBefore);
   try {
-    await evaluateFlagsForPeriodAndLater(period);
+    await evaluateSpendFlagsForPeriodAndLater(period);
   } catch (flagError) {
     // Flags self-heal on the next successful ingest; do not mask the original failure.
     logger.error('Failed to re-evaluate finance flags after rollback', { runId, error: String(flagError) });
@@ -267,7 +267,7 @@ async function recoverInterruptedRuns(provider: Provider, period: BillingPeriod)
 
   // Each run's rows are disjoint (own ingestionRunId / supersededBy markers), so revert in parallel,
   // then recompute rollups once from the final state.
-  const touched = await Promise.all(stale.map((run) => revertRunRows(provider, period, run.id)));
+  const touched = await settleAll(stale.map((run) => revertRunRows(provider, period, run.id)));
   await refreshRollupsAfterRevert(provider, period, touched.flat());
   await prisma.ingestionRun.updateMany({
     where: { id: { in: stale.map((run) => run.id) } },
@@ -413,25 +413,6 @@ async function writeUnmatched(
   );
 }
 
-/**
- * Idempotent month ingest: supersede prior active lines for the provider/period,
- * write new lines, refresh rollups, evaluate flags.
- */
-async function evaluateFlagsForPeriodAndLater(period: BillingPeriod) {
-  const flagsRaised = await evaluateSpendFlagsForPeriod(period);
-  const later = elapsedCompleteFyMonths().filter(
-    (month) => month.year > period.year || (month.year === period.year && month.month > period.month),
-  );
-  for (const month of later) {
-    const hasRollup = await prisma.monthlyProductSpendRollup.findFirst({
-      where: { year: month.year, month: month.month },
-      select: { id: true },
-    });
-    if (hasRollup) await evaluateSpendFlagsForPeriod(month);
-  }
-  return flagsRaised;
-}
-
 async function executeIngestRun(options: {
   provider: Provider;
   period: BillingPeriod;
@@ -489,7 +470,7 @@ async function executeIngestRun(options: {
 
     const rollupPlates = await resolveRollupPlates(provider, period, matchedPlates);
     await refreshRollupsForPeriod(provider, period, rollupPlates);
-    const flagsRaised = await evaluateFlagsForPeriodAndLater(period);
+    const flagsRaised = await evaluateSpendFlagsForPeriodAndLater(period);
 
     await prisma.ingestionRun.update({
       where: { id: run.id },

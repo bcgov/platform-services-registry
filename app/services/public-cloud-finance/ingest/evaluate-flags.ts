@@ -3,7 +3,9 @@ import prisma from '@/core/prisma';
 import { Provider, SpendFlagRuleId } from '@/prisma/client';
 import { activeActualSpendWhere } from '../active-spend';
 import { FINANCE_ANOMALY_THRESHOLDS } from '../constants';
+import { settleAll, settleInBatches } from '../settle-all';
 import { isUniqueConstraintError } from './ingest-errors';
+import { elapsedCompleteFyMonths } from './missing-periods';
 import type { BillingPeriod } from './types';
 
 type ServiceLineAmount = {
@@ -235,17 +237,12 @@ async function applySpendFlagPlan(plan: ReturnType<typeof planSpendFlagReconcile
       if (!isUniqueConstraintError(error)) throw error;
     }
   }
-  const batchSize = 25;
-  for (let index = 0; index < plan.toUpdate.length; index += batchSize) {
-    await Promise.all(
-      plan.toUpdate.slice(index, index + batchSize).map((row) =>
-        prisma.spendFlag.update({
-          where: { id: row.id },
-          data: { currentAmountCad: row.currentAmountCad, priorAmountCad: row.priorAmountCad },
-        }),
-      ),
-    );
-  }
+  await settleInBatches(plan.toUpdate, 25, (row) =>
+    prisma.spendFlag.update({
+      where: { id: row.id },
+      data: { currentAmountCad: row.currentAmountCad, priorAmountCad: row.priorAmountCad },
+    }),
+  );
 }
 
 export async function evaluateSpendFlagsForPeriod(period: BillingPeriod) {
@@ -267,4 +264,29 @@ export async function evaluateSpendFlagsForPeriod(period: BillingPeriod) {
   await applySpendFlagPlan(planSpendFlagReconcile(unreviewed, flags, reviewedKeys));
 
   return flags.length;
+}
+
+/**
+ * Re-evaluate `period` and every later elapsed FY month that has rollups. Spend
+ * changes in one month move later months' month-over-month baselines and
+ * service-line history, so ingest, rollback, and unmatched resolution all use this.
+ * Months only read their own and the prior month's rollups, so they run in parallel.
+ */
+export async function evaluateSpendFlagsForPeriodAndLater(period: BillingPeriod) {
+  const later = elapsedCompleteFyMonths().filter(
+    (month) => month.year > period.year || (month.year === period.year && month.month > period.month),
+  );
+  const withRollups =
+    later.length === 0
+      ? []
+      : await prisma.monthlyProductSpendRollup.findMany({
+          where: { OR: later.map((month) => ({ year: month.year, month: month.month })) },
+          select: { year: true, month: true },
+          distinct: ['year', 'month'],
+        });
+  const [flagsRaised] = await settleAll([
+    evaluateSpendFlagsForPeriod(period),
+    ...withRollups.map((month) => evaluateSpendFlagsForPeriod({ year: month.year, month: month.month })),
+  ]);
+  return flagsRaised;
 }
