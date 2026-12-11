@@ -706,6 +706,15 @@ async function attachResolvedSpend(options: {
 
 type UnmatchedLineRow = Awaited<ReturnType<typeof prisma.unmatchedBillingLine.findUniqueOrThrow>>;
 
+/**
+ * Re-read candidate lines once their month locks are held. Ingest may have
+ * updated or deleted them in between; skip anything gone or resolved elsewhere.
+ */
+async function reloadLinesUnderLock(ids: string[], licencePlate: string) {
+  const fresh = await prisma.unmatchedBillingLine.findMany({ where: { id: { in: ids } } });
+  return fresh.filter((row) => !row.resolvedTo || row.resolvedTo === licencePlate);
+}
+
 /** Unresolved lines for the same provider/account (any month), plus the requested line. */
 async function loadAccountLinesToResolve(line: UnmatchedLineRow) {
   const siblings = await prisma.unmatchedBillingLine.findMany({
@@ -789,9 +798,18 @@ export async function resolveUnmatchedBillingLine(id: string, licencePlate: stri
     throw new Error('Unmatched line already resolved');
   }
 
-  const months = groupLinesByMonth(await loadAccountLinesToResolve(line));
-  const locks = await acquireMonthLocks(line.provider, months);
+  const candidates = await loadAccountLinesToResolve(line);
+  const locks = await acquireMonthLocks(line.provider, groupLinesByMonth(candidates));
   try {
+    const rows = await reloadLinesUnderLock(
+      candidates.map((row) => row.id),
+      licencePlate,
+    );
+    if (!rows.some((row) => row.id === line.id)) {
+      throw new Error('Unmatched line not found or already resolved');
+    }
+    const months = groupLinesByMonth(rows);
+
     const links = resolveBillingAccountIdentifiers(product);
     const alreadyLinked = links.some(
       (link) =>
@@ -810,7 +828,6 @@ export async function resolveUnmatchedBillingLine(id: string, licencePlate: stri
       });
     }
 
-    const rows = months.flatMap((group) => group.lines);
     await Promise.all(
       rows.map((row) =>
         attachResolvedSpend({

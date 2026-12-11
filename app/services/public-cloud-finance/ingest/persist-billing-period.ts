@@ -138,8 +138,8 @@ function activeLinesForPeriodWhere(provider: Provider, period: BillingPeriod) {
 
 /**
  * Undo one run's ActualSpend rows: delete its rows (pending or active) and
- * reactivate the rows it superseded. Returns the plates touched; callers refresh
- * rollups once afterwards (`refreshRollupsAfterRevert`).
+ * reactivate the rows it superseded. Returns the plates whose rows were restored;
+ * callers recompute rollups afterwards.
  */
 async function revertRunRows(provider: Provider, period: BillingPeriod, runId: string): Promise<string[]> {
   const runRows = await prisma.actualSpend.findMany({
@@ -168,21 +168,88 @@ async function revertRunRows(provider: Provider, period: BillingPeriod, runId: s
     await prisma.actualSpend.deleteMany({ where: { ingestionRunId: runId } });
   }
 
-  return [...restored, ...runRows].map((row) => row.licencePlate);
+  return restored.map((row) => row.licencePlate);
 }
 
-async function refreshRollupsAfterRevert(provider: Provider, period: BillingPeriod, touchedPlates: string[]) {
+/** Crash recovery: recompute existing rollups plus plates whose spend was reactivated. */
+async function refreshRollupsAfterRevert(provider: Provider, period: BillingPeriod, restoredPlates: string[]) {
+  await refreshRollupsForPeriod(provider, period, [...(await loadRollupPlates(provider, period)), ...restoredPlates]);
+}
+
+async function loadRollupPlates(provider: Provider, period: BillingPeriod) {
   const rollups = await prisma.monthlyProductSpendRollup.findMany({
     where: { provider, year: period.year, month: period.month },
     select: { licencePlate: true },
   });
-  await refreshRollupsForPeriod(provider, period, [...rollups.map((row) => row.licencePlate), ...touchedPlates]);
+  return rollups.map((row) => row.licencePlate);
 }
 
-/** Roll back a failed run and to recover a run interrupted by a crash. */
-async function revertRunWrites(provider: Provider, period: BillingPeriod, runId: string) {
-  const touched = await revertRunRows(provider, period, runId);
-  await refreshRollupsAfterRevert(provider, period, touched);
+/**
+ * Put rollups back to the pre-run set: drop rollups the failed run introduced
+ * (a failed first load must read as missing, not CA$0) and recompute the rest
+ * from the restored spend.
+ */
+async function restoreRollups(provider: Provider, period: BillingPeriod, platesBefore: string[]) {
+  await prisma.monthlyProductSpendRollup.deleteMany({
+    where: { provider, year: period.year, month: period.month, licencePlate: { notIn: platesBefore } },
+  });
+  await refreshRollupsForPeriod(provider, period, platesBefore);
+}
+
+type UnmatchedRow = Awaited<ReturnType<typeof prisma.unmatchedBillingLine.findMany>>[number];
+
+/** Restore the month's unmatched rows to their state before `runId` reconciled them. */
+async function restoreUnmatched(provider: Provider, period: BillingPeriod, runId: string, before: UnmatchedRow[]) {
+  const beforeIds = before.map((row) => row.id);
+  await prisma.unmatchedBillingLine.deleteMany({
+    where: { provider, year: period.year, month: period.month, ingestionRunId: runId, id: { notIn: beforeIds } },
+  });
+  const current = await prisma.unmatchedBillingLine.findMany({
+    where: { id: { in: beforeIds } },
+    select: { id: true, ingestionRunId: true },
+  });
+  const currentById = new Map(current.map((row) => [row.id, row]));
+  const deleted = before.filter((row) => !currentById.has(row.id));
+  const updated = before.filter((row) => currentById.get(row.id)?.ingestionRunId === runId);
+
+  if (deleted.length > 0) {
+    await prisma.unmatchedBillingLine.createMany({ data: deleted });
+  }
+  await mapInBatches(updated, (row) =>
+    prisma.unmatchedBillingLine.update({
+      where: { id: row.id },
+      data: {
+        amountCad: row.amountCad,
+        sourceCurrency: row.sourceCurrency,
+        fxRate: row.fxRate,
+        fxRateDate: row.fxRateDate,
+        ingestionRunId: row.ingestionRunId,
+      },
+    }),
+  );
+}
+
+type RunRollbackState = {
+  rollupPlatesBefore: string[];
+  unmatchedBefore?: UnmatchedRow[];
+  wroteSpend: boolean;
+};
+
+/** Undo everything a failed run wrote: spend, unmatched rows, rollups, then flags. */
+async function rollbackFailedRun(provider: Provider, period: BillingPeriod, runId: string, state: RunRollbackState) {
+  if (state.unmatchedBefore) {
+    await restoreUnmatched(provider, period, runId, state.unmatchedBefore);
+  }
+  if (!state.wroteSpend) return;
+
+  await revertRunRows(provider, period, runId);
+  await restoreRollups(provider, period, state.rollupPlatesBefore);
+  try {
+    await evaluateFlagsForPeriodAndLater(period);
+  } catch (flagError) {
+    // Flags self-heal on the next successful ingest; do not mask the original failure.
+    logger.error('Failed to re-evaluate finance flags after rollback', { runId, error: String(flagError) });
+  }
 }
 
 /**
@@ -212,10 +279,11 @@ async function recoverInterruptedRuns(provider: Provider, period: BillingPeriod)
   });
 }
 
+/** Checked on normalized lines: zero / rounded-to-zero amounts are dropped before this. */
 async function assertEmptyReplaceAllowed(options: {
   provider: Provider;
   period: BillingPeriod;
-  lines: SourceBillingLine[];
+  lines: NormalizedBillingLine[];
   allowEmptyReplace?: boolean;
 }) {
   if (options.lines.length > 0 || options.allowEmptyReplace) return;
@@ -233,7 +301,7 @@ async function assertEmptyReplaceAllowed(options: {
  *   2. supersede the old generation (supersededBy = runId)
  *   3. activate the new rows (ingestionRunId = runId and supersededBy = runId)
  * A failure during the (slow) insert leaves the old generation active; the swap is
- * two quick updates, and `revertRunWrites` undoes a run that fails after it.
+ * two quick updates, and `rollbackFailedRun` undoes a run that fails after it.
  */
 async function writeMatchedAndSupersede(options: {
   provider: Provider;
@@ -302,10 +370,12 @@ async function writeUnmatched(
   period: BillingPeriod,
   runId: string,
   unmatched: NormalizedBillingLine[],
+  onSnapshot: (before: UnmatchedRow[]) => void,
 ) {
   const existing = await prisma.unmatchedBillingLine.findMany({
     where: { provider, year: period.year, month: period.month },
   });
+  onSnapshot(existing);
   const plan = planUnmatchedReconcile(existing, unmatched);
 
   if (plan.staleIds.length > 0) {
@@ -374,9 +444,10 @@ async function executeIngestRun(options: {
   const lock = await acquireIngestLock(provider, period);
 
   let run: { id: string } | undefined;
+  const rollback: RunRollbackState = { rollupPlatesBefore: [], wroteSpend: false };
   try {
     await recoverInterruptedRuns(provider, period);
-    await assertEmptyReplaceAllowed(options);
+    rollback.rollupPlatesBefore = await loadRollupPlates(provider, period);
 
     run = await prisma.ingestionRun.create({
       data: {
@@ -395,6 +466,7 @@ async function executeIngestRun(options: {
     }
 
     const lines = await normalizeSourceLines(options.lines, provider, period);
+    await assertEmptyReplaceAllowed({ provider, period, lines, allowEmptyReplace: options.allowEmptyReplace });
 
     const { matched, unmatched } = partitionMatchedUnmatched(
       lines,
@@ -404,13 +476,16 @@ async function executeIngestRun(options: {
     );
     const matchedPlates = [...new Set(matched.map((m) => m.licencePlate))];
 
+    rollback.wroteSpend = true;
     await writeMatchedAndSupersede({
       provider,
       period,
       runId: run.id,
       matched,
     });
-    await writeUnmatched(provider, period, run.id, unmatched);
+    await writeUnmatched(provider, period, run.id, unmatched, (before) => {
+      rollback.unmatchedBefore = before;
+    });
 
     const rollupPlates = await resolveRollupPlates(provider, period, matchedPlates);
     await refreshRollupsForPeriod(provider, period, rollupPlates);
@@ -437,7 +512,7 @@ async function executeIngestRun(options: {
     if (run) {
       const message = error instanceof Error ? error.message : String(error);
       try {
-        await revertRunWrites(provider, period, run.id);
+        await rollbackFailedRun(provider, period, run.id, rollback);
       } catch (revertError) {
         // Leave the run RUNNING so the next ingest for this month recovers it.
         logger.error('Failed to revert finance ingest writes', { runId: run.id, error: String(revertError) });

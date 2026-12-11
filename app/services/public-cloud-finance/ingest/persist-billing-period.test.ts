@@ -324,4 +324,82 @@ describe('persistBillingPeriod', () => {
     const recovered = await prisma.ingestionRun.findUniqueOrThrow({ where: { id: interrupted.id } });
     expect(recovered.status).toBe(FinanceIngestionStatus.FAILED);
   });
+
+  it('refuses a payload whose lines all normalize to zero when actuals exist', async () => {
+    const at = { year: 2026, month: 5 };
+    const account = nextAccount('5555');
+    const product = await createLinkedProduct(account);
+    await persistLines(Provider.AWS_LZA, at, account, 40);
+
+    await expect(persistLines(Provider.AWS_LZA, at, account, 0)).rejects.toBeInstanceOf(EmptyReplaceRefusedError);
+    expect(await activeAmounts(product.licencePlate, at)).toEqual([40]);
+  });
+
+  it('rolls back a failed first ingest without leaving CA$0 rollups or unmatched rows', async () => {
+    const at = { year: 2026, month: 6 };
+    const account = nextAccount('5555');
+    const product = await createLinkedProduct(account);
+    const strayAccount = nextAccount('9999');
+
+    (evaluateSpendFlagsForPeriod as jest.Mock).mockRejectedValueOnce(new Error('first load exploded'));
+    await expect(
+      persistBillingPeriod({
+        provider: Provider.AWS_LZA,
+        period: at,
+        triggeredBy: 'persist.test',
+        lines: [
+          { accountIdentifier: account, serviceLine: 'AmazonEC2', amount: 12, currency: 'CAD' },
+          { accountIdentifier: strayAccount, serviceLine: 'AmazonS3', amount: 3, currency: 'CAD' },
+        ],
+      }),
+    ).rejects.toThrow('first load exploded');
+
+    expect(await activeAmounts(product.licencePlate, at)).toEqual([]);
+    expect(await rollupAmount(product.licencePlate, at)).toBeUndefined();
+    expect(
+      await prisma.unmatchedBillingLine.count({
+        where: { provider: Provider.AWS_LZA, accountIdentifier: strayAccount },
+      }),
+    ).toBe(0);
+    // Flags are re-evaluated after the rollback (first call rejected, retry after restore).
+    expect((evaluateSpendFlagsForPeriod as jest.Mock).mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('restores unmatched rows that a failed run updated or removed', async () => {
+    const at = { year: 2026, month: 3 };
+    const keptAccount = nextAccount('9999');
+    const droppedAccount = nextAccount('9999');
+    await persistBillingPeriod({
+      provider: Provider.AWS_LZA,
+      period: at,
+      triggeredBy: 'persist.test',
+      lines: [
+        { accountIdentifier: keptAccount, serviceLine: 'AmazonS3', amount: 5, currency: 'CAD' },
+        { accountIdentifier: droppedAccount, serviceLine: 'AmazonS3', amount: 7, currency: 'CAD' },
+      ],
+    });
+
+    (evaluateSpendFlagsForPeriod as jest.Mock).mockRejectedValueOnce(new Error('second load exploded'));
+    await expect(
+      persistBillingPeriod({
+        provider: Provider.AWS_LZA,
+        period: at,
+        triggeredBy: 'persist.test',
+        lines: [{ accountIdentifier: keptAccount, serviceLine: 'AmazonS3', amount: 50, currency: 'CAD' }],
+      }),
+    ).rejects.toThrow('second load exploded');
+
+    const rows = await prisma.unmatchedBillingLine.findMany({
+      where: {
+        provider: Provider.AWS_LZA,
+        year: at.year,
+        month: at.month,
+        accountIdentifier: { in: [keptAccount, droppedAccount] },
+      },
+      select: { accountIdentifier: true, amountCad: true },
+    });
+    const amounts = new Map(rows.map((row) => [row.accountIdentifier, row.amountCad]));
+    expect(amounts.get(keptAccount)).toBe(5);
+    expect(amounts.get(droppedAccount)).toBe(7);
+  });
 });

@@ -51,9 +51,9 @@ Months before that start are out of scope (`—`, not incomplete). After a succe
 
 Concurrent ingest of the same provider/month is blocked by `IngestionLock` (required unique `key`). A second persist returns **409** (not 500); Airflow retries that POST until the lock is free. Push that model before running ingest; drop any leftover `IngestionRun.ingestLockKey` unique index from the earlier optional-field lock.
 
-**Replacing a month.** A persist writes the new generation inactive, then supersedes the old generation and activates the new one. If the run fails afterwards, its rows are deleted and the old generation is reactivated (rollups recomputed). A run left `RUNNING` by a killed pod is reverted by the next persist for that provider/month.
+**Replacing a month.** A persist writes the new generation inactive, then supersedes the old generation and activates the new one. If the run fails afterwards, its rows are deleted, the old generation is reactivated, unmatched rows are restored to their pre-run state, rollups the run introduced are removed (a failed first load reads as missing, not CA$0), the rest are recomputed, and flags are re-evaluated. A run left `RUNNING` by a killed pod is reverted by the next persist for that provider/month.
 
-**Empty replacements.** An empty line set never silently wipes a month. Airflow fails the fetch when Cost Explorer / Cost Management return no rows for a **closed** month (an empty open month is normal early on), and the registry returns **422** for an empty persist when active lines already exist. Override both with DAG run conf `{"allow_empty_replace": true}` (sends `allowEmptyReplace: true`).
+**Empty replacements.** An empty line set (after zero amounts are dropped) never silently wipes a month. Airflow fails the fetch when Cost Explorer / Cost Management return no rows for a **closed** month (an empty open month is normal early on), and the registry returns **422** for an empty persist when active lines already exist. Override both with DAG run conf `{"allow_empty_replace": true}` (sends `allowEmptyReplace: true`).
 
 **Anomaly flags.** `NEW_SERVICE_LINE` only fires once a product has earlier billed history, so the first ingested month (and each product's first billed month) does not flag every service line.
 
