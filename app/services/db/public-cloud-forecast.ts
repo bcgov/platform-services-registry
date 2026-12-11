@@ -61,7 +61,7 @@ function alignActualsToHorizon(
 ): Array<number | null> {
   return monthlyTotals.map((value) => {
     const key = monthKey(value.year, value.month);
-    return actualByMonth.has(key) ? (actualByMonth.get(key) ?? null) : null;
+    return actualByMonth.has(key) ? actualByMonth.get(key) ?? null : null;
   });
 }
 

@@ -102,10 +102,10 @@ Airflow (schedule or snapshot "Ingest missing months")
             └─ Registry persist (same path for generated and live lines)
 ```
 
-- **Airflow** holds AWS/Azure billing credentials. KubernetesExecutor task pods inherit `airflow-variables`.
-- **Test and prod share one tools Airflow and one `airflow-variables` secret**, so billing credentials are prefixed per environment (`TEST_` = Forge, `PROD_` = live landing zone). Each DAG passes `billing_env` and reads only its own prefix.
-- **Registry app** holds session secrets and Airflow API creds (to queue the DAG). It must **not** have any AWS / Azure billing keys or cost scope.
-- Never commit secrets, account IDs, or service-principal passwords to git.
+-   **Airflow** holds AWS/Azure billing credentials. KubernetesExecutor task pods inherit `airflow-variables`.
+-   **Test and prod share one tools Airflow and one `airflow-variables` secret**, so billing credentials are prefixed per environment (`TEST_` = Forge, `PROD_` = live landing zone). Each DAG passes `billing_env` and reads only its own prefix.
+-   **Registry app** holds session secrets and Airflow API creds (to queue the DAG). It must **not** have any AWS / Azure billing keys or cost scope.
+-   Never commit secrets, account IDs, or service-principal passwords to git.
 
 ### Credential resolution
 
@@ -165,8 +165,8 @@ Airflow authenticates to `POST /ingest/lines` with a **Keycloak team service acc
 
 The Keycloak client must be configured as:
 
-- `service_account_type` claim: `team`
-- `roles` claim: `public-admin`
+-   `service_account_type` claim: `team`
+-   `roles` claim: `public-admin`
 
 | Env (Airflow / `airflow-variables`) | Purpose                                          |
 | ----------------------------------- | ------------------------------------------------ |
@@ -198,8 +198,8 @@ Do this in **each** registry environment. Dev does not get real billing credenti
 
 **Dev only**
 
-- No AWS / Azure keys and no `FINANCE_AZURE_COST_SCOPE`. `_dev` reads product `accountId` links from the v1 products API and invents amounts in the DAG.
-- Finance preview is on in non-prod only, same as cost recovery and security.
+-   No AWS / Azure keys and no `FINANCE_AZURE_COST_SCOPE`. `_dev` reads product `accountId` links from the v1 products API and invents amounts in the DAG.
+-   Finance preview is on in non-prod only, same as cost recovery and security.
 
 **Test and prod (real billing)**
 
@@ -210,9 +210,9 @@ Do this in **each** registry environment. Dev does not get real billing credenti
 
 **Local**
 
-- `make local-airflow` loads both `_dev` and `_test` against the local registry with the sandbox provision SA (`provision-service-account-id` / `testsecret`).
-- Default (`_dev`): generated rows, no cloud keys.
-- Real Forge (`_test`): `AIRFLOW_FINANCE_DAG_ID=public_cloud_finance_ingest_test`, `AWS_PROFILE`, and `FINANCE_AZURE_COST_SCOPE` in `.env.local`; seed plates with `pnpm seed-forge-finance-local`.
+-   `make local-airflow` loads both `_dev` and `_test` against the local registry with the sandbox provision SA (`provision-service-account-id` / `testsecret`).
+-   Default (`_dev`): generated rows, no cloud keys.
+-   Real Forge (`_test`): `AIRFLOW_FINANCE_DAG_ID=public_cloud_finance_ingest_test`, `AWS_PROFILE`, and `FINANCE_AZURE_COST_SCOPE` in `.env.local`; seed plates with `pnpm seed-forge-finance-local`.
 
 ### Rollout checklist
 
@@ -223,11 +223,11 @@ Do this in **each** registry environment. Dev does not get real billing credenti
 
 ### Explicit non-goals
 
-- AWS/Azure billing credentials on the registry app
-- In-app or CLI billing fetch (Airflow `_dev` invents amounts on v1 product `accountId` links only)
-- Provider credentials in Airflow DAG code or GitHub Actions
-- Classic AWS native account storage or any real classic-AWS ingest
-- Per-subscription Azure fallback in Airflow (estate scope only)
+-   AWS/Azure billing credentials on the registry app
+-   In-app or CLI billing fetch (Airflow `_dev` invents amounts on v1 product `accountId` links only)
+-   Provider credentials in Airflow DAG code or GitHub Actions
+-   Classic AWS native account storage or any real classic-AWS ingest
+-   Per-subscription Azure fallback in Airflow (estate scope only)
 
 ## FOIPPA
 

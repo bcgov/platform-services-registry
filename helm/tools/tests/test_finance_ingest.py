@@ -199,12 +199,12 @@ class BillingCredentialTests(unittest.TestCase):
     def test_test_and_prod_read_their_own_prefixed_keys(self):
         with _clean_env(
             TEST_FINANCE_AWS_ACCESS_KEY_ID="forge-key",
-            TEST_FINANCE_AWS_SECRET_ACCESS_KEY="forge-secret",
+            TEST_FINANCE_AWS_SECRET_ACCESS_KEY="forge-secret",  # pragma: allowlist secret
             PROD_FINANCE_AWS_ACCESS_KEY_ID="live-key",
-            PROD_FINANCE_AWS_SECRET_ACCESS_KEY="live-secret",
+            PROD_FINANCE_AWS_SECRET_ACCESS_KEY="live-secret",  # pragma: allowlist secret
             PROD_FINANCE_AZURE_TENANT_ID="live-tenant",
             PROD_FINANCE_AZURE_CLIENT_ID="live-client",
-            PROD_FINANCE_AZURE_CLIENT_SECRET="live-sp-secret",
+            PROD_FINANCE_AZURE_CLIENT_SECRET="live-sp-secret",  # pragma: allowlist secret
             PROD_FINANCE_AZURE_COST_SCOPE="live-mg",
         ):
             test_aws = aws_billing_credentials("TEST")
@@ -220,10 +220,10 @@ class BillingCredentialTests(unittest.TestCase):
     def test_missing_prefixed_keys_never_fall_back_to_shared_keys(self):
         with _clean_env(
             AWS_ACCESS_KEY_ID="shared",
-            AWS_SECRET_ACCESS_KEY="shared",
+            AWS_SECRET_ACCESS_KEY="shared",  # pragma: allowlist secret
             AZURE_TENANT_ID="shared",
             AZURE_CLIENT_ID="shared",
-            AZURE_CLIENT_SECRET="shared",
+            AZURE_CLIENT_SECRET="shared",  # pragma: allowlist secret
             FINANCE_AZURE_COST_SCOPE="shared",
             TEST_FINANCE_AZURE_COST_SCOPE="forge-mg",
         ):

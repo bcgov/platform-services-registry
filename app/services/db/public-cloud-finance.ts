@@ -735,17 +735,16 @@ function groupLinesByMonth(lines: UnmatchedLineRow[]) {
   return [...byMonth.values()].sort((a, b) => a.year - b.year || a.month - b.month);
 }
 
+/** Take every month lock or none. Acquire is create-or-fail, so parallel attempts cannot deadlock. */
 async function acquireMonthLocks(provider: Provider, months: Array<{ year: number; month: number }>) {
-  const held: Array<{ id: string }> = [];
-  try {
-    for (const month of months) {
-      held.push(await acquireIngestLock(provider, month));
-    }
-    return held;
-  } catch (error) {
+  const results = await Promise.allSettled(months.map((month) => acquireIngestLock(provider, month)));
+  const held = results.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []));
+  const failure = results.find((result): result is PromiseRejectedResult => result.status === 'rejected');
+  if (failure) {
     await Promise.all(held.map((lock) => releaseIngestLock(lock.id)));
-    throw error;
+    throw failure.reason;
   }
+  return held;
 }
 
 async function refreshResolvedRollup(licencePlate: string, provider: Provider, year: number, month: number) {
@@ -811,9 +810,10 @@ export async function resolveUnmatchedBillingLine(id: string, licencePlate: stri
       });
     }
 
-    for (const group of months) {
-      for (const row of group.lines) {
-        await attachResolvedSpend({
+    const rows = months.flatMap((group) => group.lines);
+    await Promise.all(
+      rows.map((row) =>
+        attachResolvedSpend({
           unmatchedLineId: row.id,
           licencePlate,
           provider: row.provider,
@@ -825,14 +825,14 @@ export async function resolveUnmatchedBillingLine(id: string, licencePlate: stri
           fxRate: row.fxRate,
           fxRateDate: row.fxRateDate,
           ingestionRunId: row.ingestionRunId,
-        });
-      }
-      await refreshResolvedRollup(licencePlate, line.provider, group.year, group.month);
-      for (const row of group.lines) {
-        await claimUnmatchedLine(row.id, licencePlate, row.resolvedTo);
-      }
-      await evaluateSpendFlagsForPeriod({ year: group.year, month: group.month });
-    }
+        }),
+      ),
+    );
+    await Promise.all(
+      months.map((group) => refreshResolvedRollup(licencePlate, line.provider, group.year, group.month)),
+    );
+    await Promise.all(rows.map((row) => claimUnmatchedLine(row.id, licencePlate, row.resolvedTo)));
+    await Promise.all(months.map((group) => evaluateSpendFlagsForPeriod({ year: group.year, month: group.month })));
 
     return prisma.unmatchedBillingLine.findUniqueOrThrow({ where: { id: line.id } });
   } finally {

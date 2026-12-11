@@ -137,11 +137,11 @@ function activeLinesForPeriodWhere(provider: Provider, period: BillingPeriod) {
 }
 
 /**
- * Undo one run's ActualSpend writes: delete its rows (pending or active) and
- * reactivate the rows it superseded, then recompute rollups for the touched plates.
- * Used to roll back a failed run and to recover a run interrupted by a crash.
+ * Undo one run's ActualSpend rows: delete its rows (pending or active) and
+ * reactivate the rows it superseded. Returns the plates touched; callers refresh
+ * rollups once afterwards (`refreshRollupsAfterRevert`).
  */
-async function revertRunWrites(provider: Provider, period: BillingPeriod, runId: string) {
+async function revertRunRows(provider: Provider, period: BillingPeriod, runId: string): Promise<string[]> {
   const runRows = await prisma.actualSpend.findMany({
     where: { ingestionRunId: runId },
     select: { id: true, licencePlate: true },
@@ -168,15 +168,21 @@ async function revertRunWrites(provider: Provider, period: BillingPeriod, runId:
     await prisma.actualSpend.deleteMany({ where: { ingestionRunId: runId } });
   }
 
+  return [...restored, ...runRows].map((row) => row.licencePlate);
+}
+
+async function refreshRollupsAfterRevert(provider: Provider, period: BillingPeriod, touchedPlates: string[]) {
   const rollups = await prisma.monthlyProductSpendRollup.findMany({
     where: { provider, year: period.year, month: period.month },
     select: { licencePlate: true },
   });
-  await refreshRollupsForPeriod(provider, period, [
-    ...rollups.map((row) => row.licencePlate),
-    ...restored.map((row) => row.licencePlate),
-    ...runRows.map((row) => row.licencePlate),
-  ]);
+  await refreshRollupsForPeriod(provider, period, [...rollups.map((row) => row.licencePlate), ...touchedPlates]);
+}
+
+/** Roll back a failed run and to recover a run interrupted by a crash. */
+async function revertRunWrites(provider: Provider, period: BillingPeriod, runId: string) {
+  const touched = await revertRunRows(provider, period, runId);
+  await refreshRollupsAfterRevert(provider, period, touched);
 }
 
 /**
@@ -190,17 +196,20 @@ async function recoverInterruptedRuns(provider: Provider, period: BillingPeriod)
     where: { provider, periodStart, status: FinanceIngestionStatus.RUNNING },
     select: { id: true },
   });
-  for (const run of stale) {
-    await revertRunWrites(provider, period, run.id);
-    await prisma.ingestionRun.update({
-      where: { id: run.id },
-      data: {
-        status: FinanceIngestionStatus.FAILED,
-        completedAt: new Date(),
-        errorMessage: 'Interrupted before completion; writes reverted by a later run.',
-      },
-    });
-  }
+  if (stale.length === 0) return;
+
+  // Each run's rows are disjoint (own ingestionRunId / supersededBy markers), so revert in parallel,
+  // then recompute rollups once from the final state.
+  const touched = await Promise.all(stale.map((run) => revertRunRows(provider, period, run.id)));
+  await refreshRollupsAfterRevert(provider, period, touched.flat());
+  await prisma.ingestionRun.updateMany({
+    where: { id: { in: stale.map((run) => run.id) } },
+    data: {
+      status: FinanceIngestionStatus.FAILED,
+      completedAt: new Date(),
+      errorMessage: 'Interrupted before completion; writes reverted by a later run.',
+    },
+  });
 }
 
 async function assertEmptyReplaceAllowed(options: {

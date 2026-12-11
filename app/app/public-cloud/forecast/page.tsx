@@ -73,7 +73,7 @@ function SummaryCard({ label, value, hint }: Readonly<{ label: string; value: st
 
 function productChunkForecasts(product: PlatformForecastProduct, fyChunk: FiscalYearChunk) {
   return fyChunk.months.map((_, i) =>
-    product.hasForecast ? (product.monthlyTotals[fyChunk.startIndex + i]?.amount ?? 0) : null,
+    product.hasForecast ? product.monthlyTotals[fyChunk.startIndex + i]?.amount ?? 0 : null,
   );
 }
 

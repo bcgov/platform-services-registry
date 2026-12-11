@@ -27,7 +27,7 @@ services:
       TEST_FINANCE_SA_SECRET: testsecret # pragma: allowlist secret
       # Local only: let _test use host aws sso / az login instead of TEST_FINANCE_* keys.
       # Never set this in the tools cluster (test/prod must read their own prefixed keys).
-      FINANCE_ALLOW_DEFAULT_CREDENTIALS: "1"
+      FINANCE_ALLOW_DEFAULT_CREDENTIALS: '1'
       FINANCE_AWS_REGION: us-east-1
       AWS_PROFILE: ${AWS_PROFILE:-}
       AWS_SHARED_CREDENTIALS_FILE: /home/airflow/.aws/credentials
