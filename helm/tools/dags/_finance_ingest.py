@@ -9,13 +9,17 @@ from typing import Callable
 import requests
 from _aws_cost_explorer import fetch_aws_cost_explorer_rows
 from _azure_cost_query import fetch_azure_cost_query_pages
+from _finance_credentials import aws_billing_credentials, azure_billing_credentials
 from _keycloak import Keycloak
 
 PROVIDERS = ("AWS_LZA", "AZURE")
 PERSIST_CONFLICT_STATUS = 409
 PERSIST_CONFLICT_ATTEMPTS = 8
+# The registry route allows 600s; persist also re-evaluates anomaly flags for later FY months.
+PERSIST_TIMEOUT_SECONDS = 540
+EMPTY_FETCH_MARKER = "no non-zero rows"
 
-# fetch_rows(provider, year, month, ctx) -> rows. ctx = {"session", "base_url", "headers"}.
+# fetch_rows(provider, year, month, ctx) -> rows. ctx = {"session", "base_url", "headers", "billing_env"}.
 FetchRows = Callable[[str, int, int, dict], list[dict]]
 
 
@@ -59,7 +63,13 @@ def _conflict_delay_seconds(response: requests.Response, attempt: int) -> float:
     return min(2**attempt, 30)
 
 
-def post_ingest_lines(session: requests.Session, url: str, headers: dict, payload: dict, timeout: int = 120):
+def post_ingest_lines(
+    session: requests.Session,
+    url: str,
+    headers: dict,
+    payload: dict,
+    timeout: int = PERSIST_TIMEOUT_SECONDS,
+):
     """POST persist; retry 409 while another run holds the provider/month lock."""
     response = session.post(url, headers=headers, json=payload, timeout=timeout)
     for attempt in range(1, PERSIST_CONFLICT_ATTEMPTS):
@@ -71,11 +81,15 @@ def post_ingest_lines(session: requests.Session, url: str, headers: dict, payloa
 
 
 def _fetch_provider_rows(provider: str, year: int, month: int, ctx: dict | None = None) -> list[dict]:
-    """Default fetch_rows: real Cost Explorer (AWS LZA) / Cost Management (Azure)."""
+    """Default fetch_rows: real Cost Explorer (AWS LZA) / Cost Management (Azure).
+
+    Credentials come from the DAG's own prefix (TEST_ / PROD_), never shared unprefixed keys.
+    """
+    billing_env = (ctx or {}).get("billing_env")
     if provider == "AWS_LZA":
-        return fetch_aws_cost_explorer_rows(year, month)
+        return fetch_aws_cost_explorer_rows(year, month, aws_billing_credentials(billing_env))
     if provider == "AZURE":
-        return fetch_azure_cost_query_pages(year, month)
+        return fetch_azure_cost_query_pages(year, month, azure_billing_credentials(billing_env))
     raise RuntimeError(f"Classic AWS ingest is not supported for real billing data. Use AWS_LZA. Got {provider}.")
 
 
@@ -90,11 +104,42 @@ def _rows_or_fetch_failure(
     try:
         return fetch(provider, year, month, ctx or {}), ""
     except RuntimeError as error:
-        if "no non-zero rows" in str(error):
-            return [], ""
+        if EMPTY_FETCH_MARKER in str(error):
+            return _empty_fetch_result(provider, year, month, str(error), (ctx or {}).get("allow_empty_replace", False))
         return None, str(error)[:500]
     except Exception as error:
         return None, str(error)[:500]
+
+
+def _empty_fetch_result(
+    provider: str,
+    year: int,
+    month: int,
+    message: str,
+    allow_empty_replace: bool = False,
+) -> tuple[list[dict] | None, str]:
+    """An empty open month is normal early on; an empty closed month is not.
+
+    Posting [] for a closed month would supersede every real line for that
+    provider/month and write CA$0 rollups, so fail the fetch instead. An admin can
+    override with DAG run conf {"allow_empty_replace": true}.
+    """
+    if allow_empty_replace or (year, month) == current_calendar_month(datetime.now(timezone.utc)):
+        return [], ""
+    return (
+        None,
+        (
+            f"{message} Refusing to replace {provider} {year}-{month} actuals with an empty set; "
+            "check the billing scope and provider data lag."
+        )[:500],
+    )
+
+
+def _persist_payload(provider: str, year: int, month: int, lines: list[dict], allow_empty_replace: bool) -> dict:
+    payload = {"provider": provider, "year": year, "month": month, "lines": lines}
+    if allow_empty_replace:
+        payload["allowEmptyReplace"] = True
+    return payload
 
 
 def _ingest_provider_period(
@@ -127,12 +172,18 @@ def _ingest_provider_period(
         result["status"] = "fetch_failed"
         result["error"] = str(error)[:500]
         return result
-    response = post_ingest_lines(
-        session,
-        url,
-        headers,
-        {"provider": provider, "year": year, "month": month, "lines": lines},
-    )
+    try:
+        response = post_ingest_lines(
+            session,
+            url,
+            headers,
+            _persist_payload(provider, year, month, lines, (ctx or {}).get("allow_empty_replace", False)),
+        )
+    except requests.RequestException as error:
+        # Record and continue so one slow persist does not skip the remaining providers/months.
+        result["status"] = "persist_failed"
+        result["error"] = f"{type(error).__name__}: {error}"[:500]
+        return result
     result["http_status"] = response.status_code
     result["body"] = response.text[:500]
     if response.ok:
@@ -190,15 +241,19 @@ def trigger_finance_ingest(
     kc_client_id: str,
     kc_client_secret: str,
     fetch_rows: FetchRows | None = None,
+    billing_env: str | None = None,
 ):
     """
     Ingest the current (partial) month and last complete month, plus any earlier FY
     months with no successful IngestionRun (so a failed night does not leave a hole).
 
-    `fetch_rows` defaults to the real cloud billing APIs; the dev DAG passes a generator.
+    `fetch_rows` defaults to the real cloud billing APIs using `billing_env`'s prefixed
+    credentials (TEST / PROD); the dev DAG passes a generator instead.
     """
     if not kc_client_id or not kc_client_secret:
         raise ValueError("Keycloak service account client id/secret are required for finance ingest")
+    if fetch_rows is None and not billing_env:
+        raise ValueError("billing_env (TEST or PROD) is required when ingesting real cloud billing")
 
     today = datetime.now(timezone.utc)
     year, month = current_calendar_month(today)
@@ -225,7 +280,13 @@ def trigger_finance_ingest(
     if not isinstance(providers, list) or not providers:
         raise RuntimeError(f"Missing ingest plan has no providers: {plan!r}"[:500])
 
-    ctx = {"session": session, "base_url": base_url, "headers": headers}
+    ctx = {
+        "session": session,
+        "base_url": base_url,
+        "headers": headers,
+        "billing_env": billing_env,
+        "allow_empty_replace": bool(_dag_run_conf().get("allow_empty_replace")),
+    }
     results = []
     lines_url = f"{base_url.rstrip('/')}/api/public-cloud/finance/ingest/lines"
     for item in providers:

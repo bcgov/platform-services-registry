@@ -1,13 +1,21 @@
+import os
 import sys
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
+import requests
+
 DAGS = Path(__file__).resolve().parents[1] / "dags"
 if str(DAGS) not in sys.path:
     sys.path.insert(0, str(DAGS))
 
+from _finance_credentials import (  # noqa: E402
+    MissingBillingCredentialsError,
+    aws_billing_credentials,
+    azure_billing_credentials,
+)
 from _finance_ingest import (  # noqa: E402
     _ingest_provider_period,
     _raise_if_provider_failures,
@@ -15,6 +23,7 @@ from _finance_ingest import (  # noqa: E402
     _to_ingest_lines,
     current_calendar_month,
     previous_complete_month,
+    trigger_finance_ingest,
 )
 from _finance_ingest_dev_data import (  # noqa: E402
     account_ids_from_products,
@@ -41,10 +50,37 @@ class RecordingSession:
         return self.response
 
 
+class RaisingSession(RecordingSession):
+    def __init__(self, error):
+        super().__init__()
+        self.error = error
+
+    def post(self, url, headers=None, json=None, timeout=None):
+        self.posts.append(json)
+        raise self.error
+
+
+def _open_month():
+    return current_calendar_month(datetime.now(timezone.utc))
+
+
 class RowsOrFetchFailureTests(unittest.TestCase):
-    def test_empty_month_becomes_empty_rows(self):
+    def test_empty_closed_month_fails_instead_of_wiping_actuals(self):
         with patch("_finance_ingest._fetch_provider_rows", side_effect=RuntimeError("no non-zero rows")):
             rows, error = _rows_or_fetch_failure("AWS_LZA", 2026, 4)
+        self.assertIsNone(rows)
+        self.assertRegex(error, r"Refusing to replace AWS_LZA 2026-4")
+
+    def test_empty_open_month_becomes_empty_rows(self):
+        year, month = _open_month()
+        with patch("_finance_ingest._fetch_provider_rows", side_effect=RuntimeError("no non-zero rows")):
+            rows, error = _rows_or_fetch_failure("AZURE", year, month)
+        self.assertEqual(rows, [])
+        self.assertEqual(error, "")
+
+    def test_empty_closed_month_allowed_with_override(self):
+        with patch("_finance_ingest._fetch_provider_rows", side_effect=RuntimeError("no non-zero rows")):
+            rows, error = _rows_or_fetch_failure("AZURE", 2026, 4, ctx={"allow_empty_replace": True})
         self.assertEqual(rows, [])
         self.assertEqual(error, "")
 
@@ -82,13 +118,138 @@ class ProviderIsolationTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "AWS_LZA 2026-7"):
             _raise_if_provider_failures([aws, azure])
 
-    def test_empty_aws_month_still_posts_zero_lines(self):
+    def test_empty_open_aws_month_still_posts_zero_lines(self):
+        year, month = _open_month()
+        session = RecordingSession()
+        with patch("_finance_ingest._fetch_provider_rows", side_effect=RuntimeError("no non-zero rows")):
+            result = _ingest_provider_period(session, "http://registry/lines", {}, "AWS_LZA", year, month)
+
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(session.posts[0]["lines"], [])
+        self.assertNotIn("allowEmptyReplace", session.posts[0])
+
+    def test_empty_closed_aws_month_does_not_post(self):
         session = RecordingSession()
         with patch("_finance_ingest._fetch_provider_rows", side_effect=RuntimeError("no non-zero rows")):
             result = _ingest_provider_period(session, "http://registry/lines", {}, "AWS_LZA", 2026, 4)
 
+        self.assertEqual(result["status"], "fetch_failed")
+        self.assertEqual(session.posts, [])
+
+    def test_override_sends_allow_empty_replace(self):
+        session = RecordingSession()
+        ctx = {"allow_empty_replace": True}
+        with patch("_finance_ingest._fetch_provider_rows", side_effect=RuntimeError("no non-zero rows")):
+            result = _ingest_provider_period(session, "http://registry/lines", {}, "AWS_LZA", 2026, 4, ctx=ctx)
+
         self.assertEqual(result["status"], "ok")
-        self.assertEqual(session.posts[0]["lines"], [])
+        self.assertTrue(session.posts[0]["allowEmptyReplace"])
+
+    def test_persist_timeout_is_recorded_not_raised(self):
+        session = RaisingSession(requests.ReadTimeout("read timed out"))
+        rows = [{"accountIdentifier": "sub-1", "serviceLine": "VM", "amount": 1, "currency": "CAD"}]
+        with patch("_finance_ingest._fetch_provider_rows", return_value=rows):
+            aws = _ingest_provider_period(session, "http://registry/lines", {}, "AWS_LZA", 2026, 7)
+            azure = _ingest_provider_period(session, "http://registry/lines", {}, "AZURE", 2026, 7)
+
+        self.assertEqual(aws["status"], "persist_failed")
+        self.assertRegex(aws["error"], r"ReadTimeout")
+        self.assertEqual(azure["status"], "persist_failed")
+        self.assertEqual(len(session.posts), 2)
+
+
+class TriggerTests(unittest.TestCase):
+    def test_live_ingest_requires_billing_env(self):
+        with self.assertRaisesRegex(ValueError, "billing_env"):
+            trigger_finance_ingest("http://registry", "http://kc", "realm", "id", "secret")
+
+
+CREDENTIAL_ENV_KEYS = [
+    "FINANCE_ALLOW_DEFAULT_CREDENTIALS",
+    "FINANCE_AWS_REGION",
+    "FINANCE_AZURE_COST_SCOPE",
+    "AZURE_ACCESS_TOKEN",
+    "AZURE_TENANT_ID",
+    "AZURE_CLIENT_ID",
+    "AZURE_CLIENT_SECRET",
+    "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY",
+] + [
+    f"{env}_FINANCE_{name}"
+    for env in ("TEST", "PROD")
+    for name in (
+        "AWS_ACCESS_KEY_ID",
+        "AWS_SECRET_ACCESS_KEY",
+        "AWS_REGION",
+        "AZURE_TENANT_ID",
+        "AZURE_CLIENT_ID",
+        "AZURE_CLIENT_SECRET",
+        "AZURE_COST_SCOPE",
+    )
+]
+
+
+def _clean_env(**values):
+    env = {key: value for key, value in os.environ.items() if key not in CREDENTIAL_ENV_KEYS}
+    env.update(values)
+    return patch.dict(os.environ, env, clear=True)
+
+
+class BillingCredentialTests(unittest.TestCase):
+    def test_test_and_prod_read_their_own_prefixed_keys(self):
+        with _clean_env(
+            TEST_FINANCE_AWS_ACCESS_KEY_ID="forge-key",
+            TEST_FINANCE_AWS_SECRET_ACCESS_KEY="forge-secret",
+            PROD_FINANCE_AWS_ACCESS_KEY_ID="live-key",
+            PROD_FINANCE_AWS_SECRET_ACCESS_KEY="live-secret",
+            PROD_FINANCE_AZURE_TENANT_ID="live-tenant",
+            PROD_FINANCE_AZURE_CLIENT_ID="live-client",
+            PROD_FINANCE_AZURE_CLIENT_SECRET="live-sp-secret",
+            PROD_FINANCE_AZURE_COST_SCOPE="live-mg",
+        ):
+            test_aws = aws_billing_credentials("TEST")
+            prod_aws = aws_billing_credentials("PROD")
+            prod_azure = azure_billing_credentials("PROD")
+
+        self.assertEqual(test_aws.client_kwargs()["aws_access_key_id"], "forge-key")
+        self.assertEqual(prod_aws.client_kwargs()["aws_access_key_id"], "live-key")
+        self.assertEqual(prod_aws.region, "us-east-1")
+        self.assertEqual(prod_azure.cost_scope, "live-mg")
+        self.assertEqual(prod_azure.client_id, "live-client")
+
+    def test_missing_prefixed_keys_never_fall_back_to_shared_keys(self):
+        with _clean_env(
+            AWS_ACCESS_KEY_ID="shared",
+            AWS_SECRET_ACCESS_KEY="shared",
+            AZURE_TENANT_ID="shared",
+            AZURE_CLIENT_ID="shared",
+            AZURE_CLIENT_SECRET="shared",
+            FINANCE_AZURE_COST_SCOPE="shared",
+            TEST_FINANCE_AZURE_COST_SCOPE="forge-mg",
+        ):
+            with self.assertRaisesRegex(MissingBillingCredentialsError, "PROD_FINANCE_AWS_ACCESS_KEY_ID"):
+                aws_billing_credentials("PROD")
+            with self.assertRaisesRegex(MissingBillingCredentialsError, "TEST_FINANCE_AZURE_CLIENT_SECRET"):
+                azure_billing_credentials("TEST")
+
+    def test_local_opt_in_uses_default_chain_and_az_token(self):
+        with _clean_env(
+            FINANCE_ALLOW_DEFAULT_CREDENTIALS="1",
+            AZURE_ACCESS_TOKEN="az-cli-token",
+            FINANCE_AZURE_COST_SCOPE="forge-mg",
+        ):
+            aws = aws_billing_credentials("TEST")
+            azure = azure_billing_credentials("TEST")
+
+        self.assertTrue(aws.use_default_chain)
+        self.assertNotIn("aws_access_key_id", aws.client_kwargs())
+        self.assertEqual(azure.access_token, "az-cli-token")
+        self.assertEqual(azure.cost_scope, "forge-mg")
+
+    def test_blank_prefix_is_rejected(self):
+        with _clean_env():
+            with self.assertRaises(ValueError):
+                aws_billing_credentials("")
 
 
 class CalendarMonthTests(unittest.TestCase):

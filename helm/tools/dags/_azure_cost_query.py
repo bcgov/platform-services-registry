@@ -1,8 +1,7 @@
-"""Azure Cost Management estate query for finance ingest. Requires FINANCE_AZURE_COST_SCOPE."""
+"""Azure Cost Management estate query for finance ingest. Requires an estate cost scope."""
 
 from __future__ import annotations
 
-import os
 import re
 import time
 from datetime import datetime, timezone
@@ -10,6 +9,7 @@ from datetime import datetime, timezone
 import requests
 
 from _aws_cost_explorer import period_bounds
+from _finance_credentials import AzureBillingCredentials
 
 AZURE_COST_MANAGEMENT_SCOPE = "https://management.azure.com/.default"
 AZURE_COST_QUERY_API_VERSION = "2023-11-01"
@@ -22,8 +22,8 @@ MAX_ATTEMPTS = 8
 _SUBSCRIPTION_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
 
 
-def azure_cost_scope_from_env() -> str:
-    raw = (os.getenv("FINANCE_AZURE_COST_SCOPE") or "").strip()
+def normalize_azure_cost_scope(value: str | None) -> str:
+    raw = (value or "").strip()
     if not raw:
         return ""
     if raw.startswith("/"):
@@ -167,20 +167,20 @@ def _retry_delay_seconds(response: requests.Response, attempt: int) -> float:
     return min(2 ** (attempt - 1), 30.0)
 
 
-def _azure_access_token() -> str:
-    passed = (os.getenv("AZURE_ACCESS_TOKEN") or "").strip()
-    if passed:
-        return passed
-    tenant = os.getenv("AZURE_TENANT_ID")
-    client_id = os.getenv("AZURE_CLIENT_ID")
-    secret = os.getenv("AZURE_CLIENT_SECRET")
-    if not tenant or not client_id or not secret:
+def _azure_access_token(credentials: AzureBillingCredentials) -> str:
+    if credentials.access_token:
+        return credentials.access_token
+    if not credentials.tenant_id or not credentials.client_id or not credentials.client_secret:
         raise RuntimeError(
-            "Unable to acquire an Azure management token. Configure AZURE_CLIENT_ID / AZURE_TENANT_ID / AZURE_CLIENT_SECRET."
+            "Unable to acquire an Azure management token. Configure the Azure tenant, client id, and secret."
         )
     from azure.identity import ClientSecretCredential
 
-    credential = ClientSecretCredential(tenant_id=tenant, client_id=client_id, client_secret=secret)
+    credential = ClientSecretCredential(
+        tenant_id=credentials.tenant_id,
+        client_id=credentials.client_id,
+        client_secret=credentials.client_secret,
+    )
     token = credential.get_token(AZURE_COST_MANAGEMENT_SCOPE)
     if not token or not token.token:
         raise RuntimeError("Unable to acquire an Azure management token.")
@@ -221,12 +221,12 @@ def _post_azure_cost_query(url: str, access_token: str, body: dict) -> requests.
     return response
 
 
-def fetch_azure_cost_query_pages(year: int, month: int) -> list[dict]:
-    scope = azure_cost_scope_from_env()
+def fetch_azure_cost_query_pages(year: int, month: int, credentials: AzureBillingCredentials) -> list[dict]:
+    scope = normalize_azure_cost_scope(credentials.cost_scope)
     if not scope:
-        raise RuntimeError("FINANCE_AZURE_COST_SCOPE is required for estate Azure ingest.")
+        raise RuntimeError("An Azure estate cost scope is required for Azure ingest.")
 
-    access_token = _azure_access_token()
+    access_token = _azure_access_token(credentials)
     body = azure_cost_query_body(year, month)
     url = azure_cost_query_url(scope)
     rows: list[dict] = []

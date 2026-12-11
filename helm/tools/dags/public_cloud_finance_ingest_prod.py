@@ -30,6 +30,8 @@ with DAG(
             "kc_realm": KEYCLOAK_REALM,
             "kc_client_id": FINANCE_SA_ID,
             "kc_client_secret": FINANCE_SA_SECRET,
+            # Reads PROD_FINANCE_AWS_* / PROD_FINANCE_AZURE_* only; see _finance_credentials.
+            "billing_env": "PROD",
         },
         execution_timeout=timedelta(minutes=20),
         on_failure_callback=lambda context: send_alert(context, context["dag"].dag_id),
