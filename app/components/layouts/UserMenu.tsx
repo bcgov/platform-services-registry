@@ -15,6 +15,7 @@ import {
   IconSignLeft,
   IconCheckupList,
   IconClockDollar,
+  IconCoins,
 } from '@tabler/icons-react';
 import Link from 'next/link';
 import { Permissions } from 'next-auth';
@@ -129,6 +130,12 @@ export default function UserMenu() {
       Icon: IconClockDollar,
       href: '/public-cloud/forecast',
       permission: 'viewPublicCloudForecast' as keyof Permissions,
+    },
+    {
+      text: 'Public Cloud Central Cost',
+      Icon: IconCoins,
+      href: '/public-cloud/central-cost',
+      permission: 'viewPublicCloudCentralCost',
     },
     ...(session.previews.publicCloudFinance
       ? [

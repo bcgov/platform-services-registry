@@ -9,6 +9,7 @@ import {
   IconMoneybag,
   IconChartBar,
   IconCode,
+  IconCoins,
 } from '@tabler/icons-react';
 import { useEffect, useState } from 'react';
 import { FormProvider, useForm } from 'react-hook-form';
@@ -21,6 +22,7 @@ import Repositories from '@/components/form/Repositories';
 import PageAccordion from '@/components/generic/accordion/PageAccordion';
 import FormErrorNotification from '@/components/generic/FormErrorNotification';
 import { openPublicCloudProductEditSubmitModal } from '@/components/modal/publicCloudProductEditSubmit';
+import PublicCloudCentralCostSection from '@/components/public-cloud/sections/PublicCloudCentralCostSection';
 import PublicCloudForecastSection from '@/components/public-cloud/sections/PublicCloudForecastSection';
 import TeamContacts from '@/components/public-cloud/sections/TeamContacts';
 import { GlobalRole } from '@/constants';
@@ -159,6 +161,19 @@ export default publicCloudProductEdit(({ session }) => {
         licencePlate: currentProduct.licencePlate,
       },
     },
+    ...(currentProduct._permissions.viewForecast
+      ? [
+          {
+            LeftIcon: IconCoins,
+            label: 'Central cost (TCO showback)',
+            description: '',
+            Component: PublicCloudCentralCostSection,
+            componentArgs: {
+              licencePlate: currentProduct.licencePlate,
+            },
+          },
+        ]
+      : []),
   ];
 
   return (

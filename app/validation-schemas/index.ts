@@ -6,3 +6,4 @@ export * from './shared';
 export * from './user';
 export * from './common';
 export * from './cloud-cost';
+export * from './central-cost';
