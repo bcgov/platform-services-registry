@@ -354,6 +354,22 @@ export function isForecastHorizonComplete(
   return true;
 }
 
+/**
+ * Submission check for a forecast sent with a create request. The browser and
+ * server can disagree on the current month near a month boundary (the server
+ * runs in UTC), so a horizon that starts one day earlier is accepted too.
+ */
+export function isSubmittedForecastHorizonComplete(
+  values: MonthlyValue[],
+  now = new Date(),
+  horizonMonths = FISCAL_FORECAST_HORIZON_MONTHS,
+) {
+  const dayBefore = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+  return (
+    isForecastHorizonComplete(values, horizonMonths, now) || isForecastHorizonComplete(values, horizonMonths, dayBefore)
+  );
+}
+
 /** Bulk fill/copy targets required-horizon cells only — not optional pad months. */
 function isBulkEditableForecastCell(status: ForecastCellStatus) {
   return status === 'suggested' || status === 'needsReview';

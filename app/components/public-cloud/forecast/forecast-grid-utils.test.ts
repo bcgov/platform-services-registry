@@ -22,6 +22,7 @@ import {
   isForecastHorizonComplete,
   isPartialFiscalYearChunk,
   isRequiredForecastMonth,
+  isSubmittedForecastHorizonComplete,
   mergeMonthlyValuesOntoFiscalHorizon,
   preserveLockedPastMonthlyValues,
   shortMonthRangeLabel,
@@ -424,5 +425,22 @@ describe('varianceForecastTotalsFromProducts', () => {
 
   it('lists providers without actuals', () => {
     expect(providersWithoutActuals(['AZURE', 'AWS', 'AWS_LZA'])).toEqual(['AWS']);
+  });
+});
+
+describe('isSubmittedForecastHorizonComplete', () => {
+  it('accepts a forecast built on the previous day across a month boundary', () => {
+    // Browser built the grid on May 31; the server already sees June 1.
+    const values = buildRollingFiscalForecastMonths(1000, 'CAD', new Date(2026, 4, 31, 20));
+    const serverNow = new Date(2026, 5, 1, 3);
+    expect(isForecastHorizonComplete(values, FISCAL_FORECAST_HORIZON_MONTHS, serverNow)).toBe(false);
+    expect(isSubmittedForecastHorizonComplete(values, serverNow)).toBe(true);
+  });
+
+  it('rejects a forecast with an empty required month', () => {
+    const june2026 = new Date(2026, 5, 15);
+    const values = buildRollingFiscalForecastMonths(1000, 'CAD', june2026);
+    values[values.findIndex((v) => v.year === 2027 && v.month === 1)].amount = 0;
+    expect(isSubmittedForecastHorizonComplete(values, june2026)).toBe(false);
   });
 });
