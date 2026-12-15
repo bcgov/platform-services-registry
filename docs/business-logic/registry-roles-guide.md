@@ -23,23 +23,23 @@ Full platform administrator access.
 
 ### Can
 
-- Create all products
-- Edit all products
-- Delete all products
-- Review all requests
-- Manage users
-- Assign roles
-- Manage organizations
-- Access billing
-- Access analytics
-- Manage unit prices
-- Manage the Public Cloud central cost rate card, sizing and size overrides
-- View tasks/events/users
+-   Create all products
+-   Edit all products
+-   Delete all products
+-   Review all requests
+-   Manage users
+-   Assign roles
+-   Manage organizations
+-   Access billing
+-   Access analytics
+-   Manage unit prices
+-   Manage the Public Cloud central cost rate card, sizing and size overrides
+-   View tasks/events/users
 
 ### Typical Users
 
-- Core Registry administrators
-- Senior platform support staff
+-   Core Registry administrators
+-   Senior platform support staff
 
 ### Important
 
@@ -57,26 +57,26 @@ Global editing access across Registry products.
 
 ### Can
 
-- View all Private Cloud products
-- View all Public Cloud products
-- Edit all Private Cloud products
-- Edit all Public Cloud products
-- Delete all Private Cloud products
-- Delete all Public Cloud products
-- Edit Private Cloud webhooks
+-   View all Private Cloud products
+-   View all Public Cloud products
+-   Edit all Private Cloud products
+-   Edit all Public Cloud products
+-   Delete all Private Cloud products
+-   Delete all Public Cloud products
+-   Edit Private Cloud webhooks
 
 ### Cannot
 
-- Review requests
-- Manage users
-- Assign roles
-- Manage organizations
-- Access billing administration
+-   Review requests
+-   Manage users
+-   Assign roles
+-   Manage organizations
+-   Access billing administration
 
 ### Typical Users
 
-- Operations teams
-- Product support staff
+-   Operations teams
+-   Product support staff
 
 ---
 
@@ -88,21 +88,21 @@ Global read-only access.
 
 ### Can
 
-- View all Private Cloud products
-- View all Public Cloud products
+-   View all Private Cloud products
+-   View all Public Cloud products
 
 ### Cannot
 
-- Create products
-- Edit products
-- Delete products
-- Review requests
+-   Create products
+-   Edit products
+-   Delete products
+-   Review requests
 
 ### Typical Users
 
-- Auditors
-- Stakeholders
-- Read-only support users
+-   Auditors
+-   Stakeholders
+-   Read-only support users
 
 ---
 
@@ -120,25 +120,25 @@ Administrative access for Private Cloud.
 
 ### Can
 
-- Create Private Cloud products
-- Edit all Private Cloud products
-- Delete all Private Cloud products
-- Review all Private Cloud requests
-- View Private Cloud product history
-- Manage organizations
-- Manage Private Cloud comments
-- View Private Cloud unit prices
-- View/edit Private Cloud webhooks
+-   Create Private Cloud products
+-   Edit all Private Cloud products
+-   Delete all Private Cloud products
+-   Review all Private Cloud requests
+-   View Private Cloud product history
+-   Manage organizations
+-   Manage Private Cloud comments
+-   View Private Cloud unit prices
+-   View/edit Private Cloud webhooks
 
 ### Can Access
 
-- Products not assigned to the user
-- All Private Cloud requests
-- All Private Cloud records
+-   Products not assigned to the user
+-   All Private Cloud requests
+-   All Private Cloud records
 
 ### Typical Users
 
-- Private Cloud platform administrators
+-   Private Cloud platform administrators
 
 ---
 
@@ -150,24 +150,24 @@ Editing access for Private Cloud products.
 
 ### Can
 
-- View all Private Cloud products
-- Edit all Private Cloud products
-- Delete all Private Cloud products
-- Edit Private Cloud webhooks
+-   View all Private Cloud products
+-   Edit all Private Cloud products
+-   Delete all Private Cloud products
+-   Edit Private Cloud webhooks
 
 ### Cannot
 
-- Create Private Cloud products
-- Review requests
-- Manage organizations
+-   Create Private Cloud products
+-   Review requests
+-   Manage organizations
 
 ### Can Access
 
-- Products not assigned to the user
+-   Products not assigned to the user
 
 ### Typical Users
 
-- Platform operations teams
+-   Platform operations teams
 
 ---
 
@@ -179,25 +179,25 @@ Read-only Private Cloud access.
 
 ### Can
 
-- View all Private Cloud products
-- View Private Cloud webhooks
-- View Private Cloud unit prices
+-   View all Private Cloud products
+-   View Private Cloud webhooks
+-   View Private Cloud unit prices
 
 ### Cannot
 
-- Create products
-- Edit products
-- Delete products
-- Review requests
+-   Create products
+-   Edit products
+-   Delete products
+-   Review requests
 
 ### Can Access
 
-- Products not assigned to the user
+-   Products not assigned to the user
 
 ### Typical Users
 
-- Auditors
-- Read-only operational users
+-   Auditors
+-   Read-only operational users
 
 ---
 
@@ -209,25 +209,25 @@ Review and approval role for Private Cloud requests.
 
 ### Can
 
-- Review Private Cloud requests
-- View all Private Cloud products
-- Edit onboarding dates
+-   Review Private Cloud requests
+-   View all Private Cloud products
+-   Edit onboarding dates
 
 ### Cannot
 
-- Create products
-- Edit products
-- Delete products
+-   Create products
+-   Edit products
+-   Delete products
 
 ### Can Access
 
-- All Private Cloud requests
-- Products not assigned to the user
+-   All Private Cloud requests
+-   Products not assigned to the user
 
 ### Typical Users
 
-- Governance teams
-- Approval coordinators
+-   Governance teams
+-   Approval coordinators
 
 ---
 
@@ -239,16 +239,16 @@ Private Cloud analytics access.
 
 ### Can
 
-- View Private Cloud analytics dashboards
+-   View Private Cloud analytics dashboards
 
 ### Cannot
 
-- Edit products
-- Review requests
+-   Edit products
+-   Review requests
 
 ### Typical Users
 
-- Analytics/reporting users
+-   Analytics/reporting users
 
 ---
 
@@ -266,23 +266,23 @@ Administrative access for Public Cloud.
 
 ### Can
 
-- Create Public Cloud products
-- Edit all Public Cloud products
-- Delete all Public Cloud products
-- Review all Public Cloud requests
-- View Public Cloud history
-- Manage Public Cloud comments
-- View Public Cloud billing
-- Manage the Public Cloud central cost rate card, sizing and size overrides
+-   Create Public Cloud products
+-   Edit all Public Cloud products
+-   Delete all Public Cloud products
+-   Review all Public Cloud requests
+-   View Public Cloud history
+-   Manage Public Cloud comments
+-   View Public Cloud billing
+-   Manage the Public Cloud central cost rate card, sizing and size overrides
 
 ### Can Access
 
-- Products not assigned to the user
-- All Public Cloud requests
+-   Products not assigned to the user
+-   All Public Cloud requests
 
 ### Typical Users
 
-- Public Cloud administrators
+-   Public Cloud administrators
 
 ---
 
@@ -294,22 +294,22 @@ Editing access for Public Cloud products.
 
 ### Can
 
-- View all Public Cloud products
-- Edit all Public Cloud products
-- Delete all Public Cloud product
+-   View all Public Cloud products
+-   Edit all Public Cloud products
+-   Delete all Public Cloud product
 
 ### Cannot
 
-- Create Public Cloud products
-- Review requests
+-   Create Public Cloud products
+-   Review requests
 
 ### Can Access
 
-- Products not assigned to the user
+-   Products not assigned to the user
 
 ### Typical Users
 
-- Cloud operations teams
+-   Cloud operations teams
 
 ---
 
@@ -321,23 +321,23 @@ Read-only Public Cloud access.
 
 ### Can
 
-- View all Public Cloud products
+-   View all Public Cloud products
 
 ### Cannot
 
-- Create products
-- Edit products
-- Delete products
-- Review requests
+-   Create products
+-   Edit products
+-   Delete products
+-   Review requests
 
 ### Can Access
 
-- Products not assigned to the user
+-   Products not assigned to the user
 
 ### Typical Users
 
-- Stakeholders
-- Auditors
+-   Stakeholders
+-   Auditors
 
 ---
 
@@ -349,24 +349,24 @@ Review and approval role for Public Cloud requests.
 
 ### Can
 
-- Review Public Cloud requests
-- View Public Cloud billing
-- View all Public Cloud products
+-   Review Public Cloud requests
+-   View Public Cloud billing
+-   View all Public Cloud products
 
 ### Cannot
 
-- Edit products
-- Delete products
+-   Edit products
+-   Delete products
 
 ### Can Access
 
-- All Public Cloud requests
-- Products not assigned to the user
+-   All Public Cloud requests
+-   Products not assigned to the user
 
 ### Typical Users
 
-- Governance teams
-- Cloud reviewers
+-   Governance teams
+-   Cloud reviewers
 
 ---
 
@@ -378,12 +378,12 @@ Public Cloud analytics access.
 
 ### Can
 
-- View Public Cloud analytics dashboards
+-   View Public Cloud analytics dashboards
 
 ### Typical Users
 
-- Reporting teams
-- Analytics users
+-   Reporting teams
+-   Analytics users
 
 ---
 
@@ -399,20 +399,20 @@ Billing review role.
 
 ### Can
 
-- Review Public Cloud billing
-- View Public Cloud billing
-- Download billing MOU files
-- Send billing/task emails
-- View and export the Public Cloud central cost (TCO showback) page
+-   Review Public Cloud billing
+-   View Public Cloud billing
+-   Download billing MOU files
+-   Send billing/task emails
+-   View and export the Public Cloud central cost (TCO showback) page
 
 ### Cannot
 
-- Edit products
-- Review cloud requests
+-   Edit products
+-   Review cloud requests
 
 ### Typical Users
 
-- Billing review teams
+-   Billing review teams
 
 ---
 
@@ -424,14 +424,14 @@ Operational billing management.
 
 ### Can
 
-- View Public Cloud billing
-- View Private Cloud billing
-- Send billing/task emails
-- View and export the Public Cloud central cost (TCO showback) page
+-   View Public Cloud billing
+-   View Private Cloud billing
+-   Send billing/task emails
+-   View and export the Public Cloud central cost (TCO showback) page
 
 ### Typical Users
 
-- Billing operations staff
+-   Billing operations staff
 
 ---
 
@@ -443,20 +443,20 @@ Read-only billing access.
 
 ### Can
 
-- View Public Cloud billing
-- View Private Cloud billing
-- Download billing MOU files
-- View and export the Public Cloud central cost (TCO showback) page
+-   View Public Cloud billing
+-   View Private Cloud billing
+-   Download billing MOU files
+-   View and export the Public Cloud central cost (TCO showback) page
 
 ### Cannot
 
-- Review billing
-- Edit products
+-   Review billing
+-   Edit products
 
 ### Typical Users
 
-- Financial stakeholders
-- Reporting users
+-   Financial stakeholders
+-   Reporting users
 
 ---
 
@@ -468,19 +468,19 @@ Private Cloud financial administration and the Public Cloud central cost rate ca
 
 ### Can
 
-- View Private Cloud billing
-- Manage Private Cloud unit pricing
-- Manage the Public Cloud central cost rate card, sizing and size overrides
+-   View Private Cloud billing
+-   Manage Private Cloud unit pricing
+-   Manage the Public Cloud central cost rate card, sizing and size overrides
 
 ### Cannot
 
-- Edit products
-- Review requests
+-   Edit products
+-   Review requests
 
 ### Typical Users
 
-- Finance teams
-- Cost recovery administrators
+-   Finance teams
+-   Cost recovery administrators
 
 ---
 
@@ -496,16 +496,16 @@ Full analytics access.
 
 ### Can
 
-- View general analytics
-- View Public Cloud analytics
-- View Private Cloud analytics
-- View ZAP scan results
-- View Sonar scan results
+-   View general analytics
+-   View Public Cloud analytics
+-   View Private Cloud analytics
+-   View ZAP scan results
+-   View Sonar scan results
 
 ### Typical Users
 
-- Security teams
-- Reporting teams
+-   Security teams
+-   Reporting teams
 
 ---
 
@@ -521,12 +521,12 @@ Read-only user visibility.
 
 ### Can
 
-- View users
+-   View users
 
 ### Typical Users
 
-- Support staff
-- Audit teams
+-   Support staff
+-   Audit teams
 
 ---
 
@@ -538,11 +538,11 @@ Read-only event visibility.
 
 ### Can
 
-- View Registry events
+-   View Registry events
 
 ### Typical Users
 
-- Operational support teams
+-   Operational support teams
 
 ---
 
@@ -554,12 +554,12 @@ Read-only task visibility.
 
 ### Can
 
-- View Registry tasks
+-   View Registry tasks
 
 ### Typical Users
 
-- Coordinators
-- Operations staff
+-   Coordinators
+-   Operations staff
 
 ---
 
@@ -577,20 +577,20 @@ Automatically assigned to authenticated users found in the Registry database.
 
 ### Can
 
-- View assigned products
-- Edit assigned products
-- Create products as assignee
-- Cancel Private Cloud requests
-- View organizations
+-   View assigned products
+-   Edit assigned products
+-   Create products as assignee
+-   Cancel Private Cloud requests
+-   View organizations
 
 ### Cannot
 
-- View all products globally
-- Access products not assigned to them
+-   View all products globally
+-   Access products not assigned to them
 
 ### Typical Users
 
-- Standard Registry users
+-   Standard Registry users
 
 ---
 
