@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import LoadingBox from '@/components/generic/LoadingBox';
 import {
   CentralCostFigures,
+  CentralCostTables,
   NoRateCardNotice,
   ProviderRateCardTable,
   ShowbackNotice,
@@ -86,15 +87,17 @@ export default function PublicCloudCentralCostSection({ licencePlate }: Readonly
 
       <CentralCostFigures monthlyCad={data.monthlyCentralCostCad} annualCad={data.annualCentralCostCad} />
 
-      <TcoTable caption="Total cost of ownership (forecast cloud spend + central cost)" rows={data.tco} />
+      <CentralCostTables>
+        <TcoTable caption="Total cost of ownership (forecast cloud spend + central cost)" rows={data.tco} />
 
-      <ProviderRateCardTable
-        providerGroup={data.providerGroup}
-        rates={rateCard.rates}
-        bounds={rateCard}
-        fiscalYearLabel={rateCard.label}
-        currentSize={size.size}
-      />
+        <ProviderRateCardTable
+          providerGroup={data.providerGroup}
+          rates={rateCard.rates}
+          bounds={rateCard}
+          fiscalYearLabel={rateCard.label}
+          currentSize={size.size}
+        />
+      </CentralCostTables>
     </div>
   );
 }

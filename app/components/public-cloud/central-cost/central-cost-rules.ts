@@ -384,3 +384,32 @@ export function describeCentralCostFilters(filters: CentralCostFilters) {
   const source = filters.source === 'ALL' ? 'all size sources' : SIZE_SOURCE_LABELS[filters.source].toLowerCase();
   return `${provider}, ${size}, ${source}`;
 }
+
+/**
+ * What changed from one rate card version to the next, in reading order, e.g.
+ * "AWS L: $4,000 → $4,200". An empty list means nothing changed.
+ */
+export function describeRateCardChanges(
+  previous: Omit<CentralCostRateCardValues, 'fiscalYearStart'>,
+  next: Omit<CentralCostRateCardValues, 'fiscalYearStart'>,
+) {
+  const changes: string[] = [];
+  const compare = (label: string, before: number | null, after: number | null) => {
+    if (before !== after) changes.push(`${label}: ${formatCad(before)} → ${formatCad(after)}`);
+  };
+  compare('Annual central cost', previous.annualCentralCostCad, next.annualCentralCostCad);
+  compare('Recovered outside the registry', previous.recoveredOutsideRegistryCad, next.recoveredOutsideRegistryCad);
+  compare('M from', previous.lowerBoundM, next.lowerBoundM);
+  compare('L from', previous.lowerBoundL, next.lowerBoundL);
+  compare('XL from', previous.lowerBoundXL, next.lowerBoundXL);
+  for (const providerGroup of CENTRAL_COST_PROVIDER_GROUPS) {
+    for (const size of CENTRAL_COST_SIZES) {
+      compare(
+        `${PROVIDER_GROUP_LABELS[providerGroup]} ${size}`,
+        findRate(previous.rates, providerGroup, size),
+        findRate(next.rates, providerGroup, size),
+      );
+    }
+  }
+  return changes;
+}

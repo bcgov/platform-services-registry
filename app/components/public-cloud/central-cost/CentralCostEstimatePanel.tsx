@@ -13,6 +13,7 @@ import {
 } from './central-cost-rules';
 import {
   CentralCostFigures,
+  CentralCostTables,
   NoRateCardNotice,
   ProviderRateCardTable,
   ShowbackNotice,
@@ -92,17 +93,19 @@ export default function CentralCostEstimatePanel({
         <SizingFactsList facts={{ ...sizing, source: 'ESTIMATED' }} bounds={rateCard} newRequest />
       </section>
       <CentralCostFigures monthlyCad={monthlyCad} annualCad={annualCad} />
-      <TcoTable
-        caption="Estimated total cost of ownership, first 12 months"
-        rows={[{ label: 'Next 12 months', ...tco }]}
-      />
-      <ProviderRateCardTable
-        providerGroup={providerGroup}
-        rates={rateCard.rates}
-        bounds={rateCard}
-        fiscalYearLabel={data.label}
-        currentSize={sizing.size}
-      />
+      <CentralCostTables>
+        <TcoTable
+          caption="Estimated total cost of ownership, first 12 months"
+          rows={[{ label: 'Next 12 months', ...tco }]}
+        />
+        <ProviderRateCardTable
+          providerGroup={providerGroup}
+          rates={rateCard.rates}
+          bounds={rateCard}
+          fiscalYearLabel={data.label}
+          currentSize={sizing.size}
+        />
+      </CentralCostTables>
       <p className="text-sm text-gray-600">
         The estimate does not affect submission or approval. Projects are sized when Finance runs sizing for the fiscal
         year.
