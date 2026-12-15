@@ -1,6 +1,7 @@
 'use client';
 
 import { Alert, Button, Modal, NumberInput, Table } from '@mantine/core';
+import { IconChevronDown, IconChevronRight } from '@tabler/icons-react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { failure, success } from '@/components/notification';
@@ -10,6 +11,7 @@ import {
   CENTRAL_COST_PROVIDER_GROUPS,
   CENTRAL_COST_SIZES,
   type CentralCostProviderGroup,
+  describeRateCardChanges,
   type CentralCostRate,
   type CentralCostSize,
   findRate,
@@ -244,49 +246,65 @@ function RateCardEditor({
 }
 
 function RateCardHistory({ history }: Readonly<{ history: RateCardDto[] }>) {
+  const [open, setOpen] = useState(false);
+  const panelId = 'rate-card-history';
   return (
-    <div className="relative overflow-x-auto">
-      <Table withTableBorder striped captionSide="top">
-        <caption className="text-left text-sm font-semibold mb-1">
-          Change history (newest first). Versions cannot be edited.
-        </caption>
-        <Table.Thead>
-          <Table.Tr>
-            <Table.Th scope="col">Saved</Table.Th>
-            <Table.Th scope="col">By</Table.Th>
-            <Table.Th scope="col" className="text-right">
-              Annual central cost
-            </Table.Th>
-            <Table.Th scope="col" className="text-right">
-              Recovered outside
-            </Table.Th>
-            <Table.Th scope="col">Bounds M / L / XL</Table.Th>
-            <Table.Th scope="col">AWS S / M / L / XL</Table.Th>
-            <Table.Th scope="col">Azure S / M / L / XL</Table.Th>
-          </Table.Tr>
-        </Table.Thead>
-        <Table.Tbody>
-          {history.map((card, index) => (
-            <Table.Tr key={card.id}>
-              <Table.Td>
-                {new Date(card.createdAt).toLocaleString('en-CA')}
-                {index === 0 && <span className="ml-2 text-xs font-semibold">(current)</span>}
-              </Table.Td>
-              <Table.Td>{card.createdBy}</Table.Td>
-              <Table.Td className="text-right">{formatCad(card.annualCentralCostCad)}</Table.Td>
-              <Table.Td className="text-right">{formatCad(card.recoveredOutsideRegistryCad)}</Table.Td>
-              <Table.Td>
-                {[card.lowerBoundM, card.lowerBoundL, card.lowerBoundXL].map((v) => formatCad(v)).join(' / ')}
-              </Table.Td>
-              {CENTRAL_COST_PROVIDER_GROUPS.map((group) => (
-                <Table.Td key={group}>
-                  {CENTRAL_COST_SIZES.map((size) => formatCad(findRate(card.rates, group, size))).join(' / ')}
-                </Table.Td>
-              ))}
-            </Table.Tr>
-          ))}
-        </Table.Tbody>
-      </Table>
+    <div className="space-y-2">
+      <Button
+        variant="subtle"
+        size="compact-sm"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        aria-controls={panelId}
+        leftSection={
+          open ? <IconChevronDown size={16} aria-hidden="true" /> : <IconChevronRight size={16} aria-hidden="true" />
+        }
+      >
+        {open ? 'Hide' : 'Show'} change history ({history.length} {history.length === 1 ? 'version' : 'versions'})
+      </Button>
+      {open && (
+        <div id={panelId} className="relative overflow-x-auto">
+          <Table withTableBorder striped captionSide="top" className="max-w-4xl">
+            <caption className="text-left text-sm font-semibold mb-1">
+              Change history, newest first. Versions cannot be edited.
+            </caption>
+            <Table.Thead>
+              <Table.Tr>
+                <Table.Th scope="col">Saved</Table.Th>
+                <Table.Th scope="col">By</Table.Th>
+                <Table.Th scope="col">What changed</Table.Th>
+              </Table.Tr>
+            </Table.Thead>
+            <Table.Tbody>
+              {history.map((card, index) => {
+                // History is newest first, so the version this one replaced is the next entry.
+                const previous = history[index + 1];
+                const changes = previous ? describeRateCardChanges(previous, card) : [];
+                return (
+                  <Table.Tr key={card.id}>
+                    <Table.Td className="whitespace-nowrap align-top">
+                      {new Date(card.createdAt).toLocaleString('en-CA')}
+                      {index === 0 && <div className="text-xs font-semibold">Current version</div>}
+                    </Table.Td>
+                    <Table.Td className="align-top">{card.createdBy}</Table.Td>
+                    <Table.Td className="align-top">
+                      {!previous && 'First version for this fiscal year'}
+                      {previous && changes.length === 0 && 'Saved with no changes'}
+                      {changes.length > 0 && (
+                        <ul className="space-y-0.5">
+                          {changes.map((change) => (
+                            <li key={change}>{change}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </Table.Td>
+                  </Table.Tr>
+                );
+              })}
+            </Table.Tbody>
+          </Table>
+        </div>
+      )}
     </div>
   );
 }
