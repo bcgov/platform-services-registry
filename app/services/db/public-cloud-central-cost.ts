@@ -108,7 +108,9 @@ export async function createRateCardVersion(input: RateCardInput, actor: string)
   const current = await getCurrentRateCard(input.fiscalYearStart);
   if ((current?.id ?? null) !== (input.supersedesId ?? null)) {
     throw new CentralCostError(
-      `The ${formatFiscalYearLabel(input.fiscalYearStart)} rate card changed since you opened it. Reload and try again.`,
+      `The ${formatFiscalYearLabel(
+        input.fiscalYearStart,
+      )} rate card changed since you opened it. Reload and try again.`,
       'conflict',
     );
   }
@@ -169,7 +171,7 @@ async function loadSizingInputs(products: { licencePlate: string; provider: Prov
   for (const product of products) {
     const hasActual = isFinanceProvider(product.provider) && actualByPlate.has(product.licencePlate);
     inputs.set(product.licencePlate, {
-      lastActualCad: hasActual ? (actualByPlate.get(product.licencePlate) ?? 0) : 0,
+      lastActualCad: hasActual ? actualByPlate.get(product.licencePlate) ?? 0 : 0,
       lastActualYear: hasActual ? complete.year : null,
       lastActualMonth: hasActual ? complete.month : null,
       forecastMonthlyValues: forecastByPlate.get(product.licencePlate) ?? [],
