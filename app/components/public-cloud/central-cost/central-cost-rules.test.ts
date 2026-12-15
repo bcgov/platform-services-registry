@@ -5,6 +5,7 @@ import {
   decideOverrideRemoval,
   decideSizeAfterRun,
   decideSizeOverride,
+  describeRateCardChanges,
   findRate,
   fiscalYearTco,
   forecastAverageNext12Months,
@@ -279,5 +280,20 @@ describe('central cost rules: helpers', () => {
     const issues = validateRateCardValues({ ...RATE_CARD, lowerBoundL: 400, rates: RATE_CARD.rates.slice(1) });
     expect(issues).toContain('Size bounds must increase: 0 < M < L < XL.');
     expect(issues).toContain('Exactly one AWS S rate is required.');
+  });
+
+  it('lists rate card changes between versions, and nothing when unchanged', () => {
+    const updated = {
+      ...RATE_CARD,
+      annualCentralCostCad: 3_100_000,
+      rates: RATE_CARD.rates.map((r) =>
+        r.providerGroup === 'AWS' && r.size === 'L' ? { ...r, monthlyCad: 4_200 } : r,
+      ),
+    };
+    expect(describeRateCardChanges(RATE_CARD, updated)).toEqual([
+      'Annual central cost: $3,000,000 → $3,100,000',
+      'AWS L: $4,000 → $4,200',
+    ]);
+    expect(describeRateCardChanges(RATE_CARD, RATE_CARD)).toEqual([]);
   });
 });

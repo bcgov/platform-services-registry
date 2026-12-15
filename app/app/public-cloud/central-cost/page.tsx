@@ -274,6 +274,7 @@ export default publicCloudCentralCostPage(({ session }) => {
             </p>
 
             <CentralCostProjectsTable
+              key={`${fiscalYear}-${filters.provider}-${filters.size}-${filters.source}`}
               rows={filteredRows}
               caption={`Active Public Cloud projects, ${fyLabel} central cost`}
               canManage={canManage && hasRateCard}

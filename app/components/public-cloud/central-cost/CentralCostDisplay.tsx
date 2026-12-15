@@ -2,6 +2,7 @@
 
 import { Alert, Table } from '@mantine/core';
 import { IconInfoCircle } from '@tabler/icons-react';
+import type { ReactNode } from 'react';
 import {
   CENTRAL_COST_SIZES,
   type CentralCostProviderGroup,
@@ -45,9 +46,10 @@ export function ShowbackNotice({ className = '' }: Readonly<{ className?: string
   );
 }
 
-export function SizeBadge({ size }: Readonly<{ size: CentralCostSize | null }>) {
+/** `compact` drops the "Size" prefix for table cells, where the column header already says Size. */
+export function SizeBadge({ size, compact = false }: Readonly<{ size: CentralCostSize | null; compact?: boolean }>) {
   if (!size) return <span className="text-gray-600">Not sized</span>;
-  return <span className={`${LABEL_BASE} ${SIZE_CLASSES[size]}`}>Size {size}</span>;
+  return <span className={`${LABEL_BASE} ${SIZE_CLASSES[size]}`}>{compact ? size : `Size ${size}`}</span>;
 }
 
 export function SizeSourceBadge({ source }: Readonly<{ source: CentralCostSizeSource }>) {
@@ -95,7 +97,7 @@ export function SizingFactsList({
       ? `Last complete month actual (${formatMonthLabel(facts.lastActualYear, facts.lastActualMonth)})`
       : 'Last complete month actual';
   const lastActualValue =
-    facts.lastActualYear && facts.lastActualMonth ? formatCad(facts.lastActualCad) : `${formatCad(0)} (no actual)`;
+    facts.lastActualYear && facts.lastActualMonth ? formatCad(facts.lastActualCad) : 'No actual yet';
 
   return (
     <dl className="grid grid-cols-1 sm:grid-cols-[max-content_1fr] gap-x-6 gap-y-1 text-sm">
@@ -107,8 +109,13 @@ export function SizingFactsList({
       )}
       <dt className="text-gray-600">12-month forecast average</dt>
       <dd>{formatCad(facts.forecastAvgCad)}</dd>
-      <dt className="text-gray-600">{newRequest ? 'Sizing basis' : 'Sizing basis (the greater)'}</dt>
-      <dd className="font-semibold">{formatCad(facts.sizingBasisCad)} per month</dd>
+      {/* New requests size on the forecast average alone, so a separate basis line would repeat it. */}
+      {!newRequest && (
+        <>
+          <dt className="text-gray-600">Sizing basis (the greater)</dt>
+          <dd className="font-semibold">{formatCad(facts.sizingBasisCad)} per month</dd>
+        </>
+      )}
       {facts.size && (
         <>
           <dt className="text-gray-600">Size range</dt>
@@ -156,7 +163,7 @@ export function TcoTable({
 }: Readonly<{ caption: string; rows: Array<TcoBreakdown & { label: string; note?: string | null }> }>) {
   return (
     <div className="relative overflow-x-auto">
-      <Table withTableBorder captionSide="top" className="max-w-2xl">
+      <Table withTableBorder captionSide="top">
         <caption className="text-left text-sm font-semibold mb-1">{caption}</caption>
         <Table.Thead>
           <Table.Tr>
@@ -206,7 +213,7 @@ export function ProviderRateCardTable({
 }>) {
   return (
     <div className="relative overflow-x-auto">
-      <Table withTableBorder captionSide="top" className="max-w-2xl">
+      <Table withTableBorder captionSide="top">
         <caption className="text-left text-sm font-semibold mb-1">
           {fiscalYearLabel} rate card, {PROVIDER_GROUP_LABELS[providerGroup]}
         </caption>
@@ -242,6 +249,11 @@ export function ProviderRateCardTable({
       </Table>
     </div>
   );
+}
+
+/** TCO table and rate card side by side on wide screens, stacked on narrow ones. */
+export function CentralCostTables({ children }: Readonly<{ children: ReactNode }>) {
+  return <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 items-start">{children}</div>;
 }
 
 export function NoRateCardNotice({ fiscalYearLabel }: Readonly<{ fiscalYearLabel: string }>) {
