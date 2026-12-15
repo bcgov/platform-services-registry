@@ -131,8 +131,8 @@ export function SizeHistoryModal({
         </p>
       )}
       {data && data.history.length > 0 && (
-        <div className="overflow-x-auto">
-          <Table withTableBorder striped>
+        <div className="relative overflow-x-auto">
+          <Table withTableBorder striped captionSide="top">
             <caption className="text-left text-sm font-semibold mb-1">
               {fiscalYearLabel} size records, newest first. Records cannot be edited.
             </caption>
