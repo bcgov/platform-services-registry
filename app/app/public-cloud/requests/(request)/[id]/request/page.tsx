@@ -10,6 +10,7 @@ import {
   IconMoneybag,
   IconChartBar,
   IconCode,
+  IconCoins,
 } from '@tabler/icons-react';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect } from 'react';
@@ -27,6 +28,7 @@ import { openPublicCloudMouReviewModal } from '@/components/modal/publicCloudMou
 import { openPublicCloudMouSignModal } from '@/components/modal/publicCloudMouSign';
 import { openPublicCloudRequestReviewModal } from '@/components/modal/publicCloudRequestReview';
 import BillingStatusProgress from '@/components/public-cloud/BillingStatusProgress';
+import PublicCloudPendingCentralCostSection from '@/components/public-cloud/sections/PublicCloudPendingCentralCostSection';
 import PublicCloudPendingForecastSection from '@/components/public-cloud/sections/PublicCloudPendingForecastSection';
 import TeamContacts from '@/components/public-cloud/sections/TeamContacts';
 import { GlobalRole } from '@/constants';
@@ -168,6 +170,13 @@ export default publicCloudProductRequest(({ session, router }) => {
             label: 'Spend forecast',
             description: '',
             Component: PublicCloudPendingForecastSection,
+            componentArgs: {},
+          },
+          {
+            LeftIcon: IconCoins,
+            label: 'Central cost (TCO showback)',
+            description: 'Estimate from the submitted spend forecast',
+            Component: PublicCloudPendingCentralCostSection,
             componentArgs: {},
           },
         ]

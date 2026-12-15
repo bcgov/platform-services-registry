@@ -9,6 +9,7 @@ import {
   IconMoneybag,
   IconChartBar,
   IconCode,
+  IconCoins,
 } from '@tabler/icons-react';
 import { FormProvider, useForm } from 'react-hook-form';
 import PreviousButton from '@/components/buttons/Previous';
@@ -20,6 +21,7 @@ import PageAccordion from '@/components/generic/accordion/PageAccordion';
 import FormErrorNotification from '@/components/generic/FormErrorNotification';
 import { openPublicCloudProductCreateSubmitModal } from '@/components/modal/publicCloudProductCreateSubmit';
 import { FISCAL_FORECAST_HORIZON_MONTHS } from '@/components/public-cloud/forecast/forecast-grid-utils';
+import PublicCloudCreateCentralCostSection from '@/components/public-cloud/sections/PublicCloudCreateCentralCostSection';
 import PublicCloudCreateForecastSection from '@/components/public-cloud/sections/PublicCloudCreateForecastSection';
 import TeamContacts from '@/components/public-cloud/sections/TeamContacts';
 import { GlobalRole } from '@/constants';
@@ -98,6 +100,13 @@ export default publicCloudProductNew(({ session }) => {
       description: `Required for the next ${FISCAL_FORECAST_HORIZON_MONTHS} months`,
       invalid: forecastInvalid,
       Component: PublicCloudCreateForecastSection,
+      componentArgs: {},
+    },
+    {
+      LeftIcon: IconCoins,
+      label: 'Central cost (TCO showback)',
+      description: 'Estimate from your spend forecast',
+      Component: PublicCloudCreateCentralCostSection,
       componentArgs: {},
     },
   ];

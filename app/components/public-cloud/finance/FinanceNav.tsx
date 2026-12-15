@@ -10,6 +10,7 @@ const LINKS = [
   { href: '/public-cloud/finance/anomalies', label: 'Anomalies' },
   { href: '/public-cloud/finance/unmatched', label: 'Unmatched' },
   { href: '/public-cloud/finance/export', label: 'Export' },
+  { href: '/public-cloud/central-cost', label: 'Central cost' },
 ];
 
 export default function FinanceNav() {
