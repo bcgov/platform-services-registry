@@ -175,7 +175,7 @@ async function decorate<T extends PublicCloudProductSimple & Partial<PublicCloud
     delete: canEdit,
     reprovision: canReprovision,
     downloadMou: canDownloadMou,
-    manageMembers: isActive && (isMaintainer || session.isAdmin || isEditorMember),
+    manageMembers: isActive && (isMaintainer || session.isAdmin || session.isPublicAdmin || isEditorMember),
     manageGitHubAccounts: isActive && (session.isAdmin || isMaintainer || isEditorMember),
     editAccountCoding:
       session.permissions.reviewPublicCloudBilling ||

@@ -4,7 +4,7 @@ import { defaultAccountCoding } from '@/constants';
 import prisma from '@/core/prisma';
 import { createSamplePublicCloudProductData } from '@/helpers/mock-resources';
 import { findOtherMockUsers } from '@/helpers/mock-users';
-import { DecisionStatus, Provider, RequestType } from '@/prisma/client';
+import { DecisionStatus, Provider, PublicCloudProductMemberRole, RequestType } from '@/prisma/client';
 import { mockSessionByIdirGuid, mockSessionByRole } from '@/services/api-test/core';
 import { mockTeamServiceAccount } from '@/services/api-test/core';
 import {
@@ -176,6 +176,32 @@ describe('Update Public Cloud Product - Permissions', () => {
     const response = await makeBasicProductChange();
 
     expect(response.status).toBe(401);
+  });
+
+  it('should successfully provision the request', async () => {
+    await mockTeamServiceAccount(['public-admin']);
+
+    const response = await provisionPublicCloudProduct(requests.update.licencePlate);
+    expect(response.status).toBe(200);
+  });
+});
+
+describe('Update Public Cloud Product - Additional Members', () => {
+  it('should allow public admin to manage additional members', async () => {
+    const [newMember] = findOtherMockUsers([
+      productData.main.projectOwner.email,
+      productData.main.primaryTechnicalLead.email,
+      productData.main.secondaryTechnicalLead.email,
+    ]);
+    const members = [{ userId: newMember.id, roles: [PublicCloudProductMemberRole.EDITOR] }];
+
+    await mockSessionByRole(GlobalRole.PublicAdmin);
+
+    const response = await makeBasicProductChange({ members });
+    expect(response.status).toBe(200);
+
+    requests.update = await response.json();
+    expect(requests.update.decisionData.members).toEqual(members.map((member) => expect.objectContaining(member)));
   });
 
   it('should successfully provision the request', async () => {

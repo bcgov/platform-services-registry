@@ -3,7 +3,7 @@ import { GlobalRole } from '@/constants';
 import { createSamplePrivateCloudProductData } from '@/helpers/mock-resources';
 import { resourceRequests1, resourceRequests2 } from '@/helpers/mock-resources/private-cloud-product';
 import { findOtherMockUsers } from '@/helpers/mock-users';
-import { DecisionStatus, Cluster, RequestType } from '@/prisma/client';
+import { DecisionStatus, Cluster, PrivateCloudProductMemberRole, RequestType } from '@/prisma/client';
 import { mockSessionByIdirGuid, mockSessionByRole } from '@/services/api-test/core';
 import { mockTeamServiceAccount } from '@/services/api-test/core';
 import { createPrivateCloudProduct, editPrivateCloudProduct } from '@/services/api-test/private-cloud/products';
@@ -180,6 +180,35 @@ describe('Update Private Cloud Product - Permissions', () => {
     const response = await makeBasicProductChange();
 
     expect(response.status).toBe(401);
+  });
+});
+
+describe('Update Private Cloud Product - Additional Members', () => {
+  async function submitMemberChange(role: GlobalRole) {
+    const { product, request } = await createAndProvisionProduct(Cluster.SILVER);
+    const [newMember] = findOtherMockUsers([
+      product.projectOwner.email,
+      product.primaryTechnicalLead.email,
+      product.secondaryTechnicalLead.email,
+    ]);
+    const members = [{ userId: newMember.id, roles: [PrivateCloudProductMemberRole.EDITOR] }];
+
+    await mockSessionByRole(role);
+
+    const response = await editPrivateCloudProduct(request.licencePlate, {
+      ...request.decisionData,
+      isAgMinistry: request.project?.organization.isAgMinistry || false,
+      members,
+    });
+    expect(response.status).toBe(200);
+
+    const responseData = await response.json();
+    return { members, decisionMembers: responseData.decisionData.members };
+  }
+
+  it('should allow private admin to manage additional members', async () => {
+    const { members, decisionMembers } = await submitMemberChange(GlobalRole.PrivateAdmin);
+    expect(decisionMembers).toEqual(members.map((member) => expect.objectContaining(member)));
   });
 });
 

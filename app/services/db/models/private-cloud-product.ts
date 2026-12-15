@@ -117,7 +117,7 @@ async function decorate<T extends PrivateCloudProductSimple | PrivateCloudProduc
     edit: canEdit,
     delete: canEdit,
     reprovision: canReprovision,
-    manageMembers: isActive && (isMyProduct || session.isAdmin || isEditorMember),
+    manageMembers: isActive && (isMyProduct || session.isAdmin || session.isPrivateAdmin || isEditorMember),
     manageGitHubAccounts: isActive && (session.isAdmin || isMyProduct || isEditorMember),
     toggleTemporary: canToggleTemporary,
   };
