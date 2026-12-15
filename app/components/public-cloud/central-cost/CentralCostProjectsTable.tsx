@@ -1,0 +1,196 @@
+'use client';
+
+import { Button, Menu, Table } from '@mantine/core';
+import { IconArrowsSort, IconChevronDown, IconSortAscending, IconSortDescending } from '@tabler/icons-react';
+import Link from 'next/link';
+import { useMemo, useState } from 'react';
+import { getProviderLabel } from '@/constants/public-cloud';
+import type { CentralCostReportRow } from '@/services/db/public-cloud-central-cost';
+import { CENTRAL_COST_SIZES, formatCad, formatMonthLabel, SIZE_SOURCE_LABELS } from './central-cost-rules';
+import { SizeBadge, SizeSourceBadge } from './CentralCostDisplay';
+
+type SortKey =
+  | 'provider'
+  | 'licencePlate'
+  | 'name'
+  | 'ministryCode'
+  | 'lastActualCad'
+  | 'forecastAvgCad'
+  | 'sizingBasisCad'
+  | 'size'
+  | 'source'
+  | 'monthlyCentralCostCad'
+  | 'annualCentralCostCad';
+
+const COLUMNS: Array<{ key: SortKey; label: string; numeric?: boolean }> = [
+  { key: 'provider', label: 'Provider' },
+  { key: 'licencePlate', label: 'Licence plate' },
+  { key: 'name', label: 'Product name' },
+  { key: 'ministryCode', label: 'Ministry' },
+  { key: 'lastActualCad', label: 'Last actual', numeric: true },
+  { key: 'forecastAvgCad', label: 'Forecast average', numeric: true },
+  { key: 'sizingBasisCad', label: 'Sizing basis', numeric: true },
+  { key: 'size', label: 'Size' },
+  { key: 'source', label: 'Size source' },
+  { key: 'monthlyCentralCostCad', label: 'Monthly central cost', numeric: true },
+  { key: 'annualCentralCostCad', label: 'Annual central cost', numeric: true },
+];
+
+function sortValue(row: CentralCostReportRow, key: SortKey): string | number {
+  switch (key) {
+    case 'provider':
+      return getProviderLabel(row.provider);
+    case 'size':
+      return row.size ? CENTRAL_COST_SIZES.indexOf(row.size) : -1;
+    case 'source':
+      return SIZE_SOURCE_LABELS[row.source];
+    default:
+      return row[key] ?? -1;
+  }
+}
+
+export type ProjectRowAction = 'resize' | 'override' | 'remove-override' | 'history';
+
+export default function CentralCostProjectsTable({
+  rows,
+  caption,
+  canManage,
+  onAction,
+}: Readonly<{
+  rows: CentralCostReportRow[];
+  caption: string;
+  canManage: boolean;
+  onAction: (action: ProjectRowAction, row: CentralCostReportRow) => void;
+}>) {
+  const [sort, setSort] = useState<{ key: SortKey; dir: 'asc' | 'desc' }>({ key: 'name', dir: 'asc' });
+
+  const sorted = useMemo(() => {
+    const factor = sort.dir === 'asc' ? 1 : -1;
+    return [...rows].sort((a, b) => {
+      const av = sortValue(a, sort.key);
+      const bv = sortValue(b, sort.key);
+      const cmp = typeof av === 'number' && typeof bv === 'number' ? av - bv : String(av).localeCompare(String(bv));
+      return cmp * factor || a.licencePlate.localeCompare(b.licencePlate);
+    });
+  }, [rows, sort]);
+
+  const toggleSort = (key: SortKey) =>
+    setSort((prev) => (prev.key === key ? { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: 'asc' }));
+
+  return (
+    <div className="overflow-x-auto rounded border border-gray-200 bg-white">
+      <Table striped highlightOnHover className="min-w-full text-sm">
+        <caption className="sr-only">{caption}</caption>
+        <Table.Thead>
+          <Table.Tr>
+            {COLUMNS.map((column) => {
+              const active = sort.key === column.key;
+              let SortIcon = IconArrowsSort;
+              if (active) SortIcon = sort.dir === 'asc' ? IconSortAscending : IconSortDescending;
+              let ariaSort: 'ascending' | 'descending' | 'none' = 'none';
+              if (active) ariaSort = sort.dir === 'asc' ? 'ascending' : 'descending';
+              return (
+                <Table.Th
+                  key={column.key}
+                  scope="col"
+                  aria-sort={ariaSort}
+                  className={column.numeric ? 'text-right' : ''}
+                >
+                  <button
+                    type="button"
+                    onClick={() => toggleSort(column.key)}
+                    className="inline-flex items-center gap-1 font-semibold hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600"
+                  >
+                    {column.label}
+                    <SortIcon size={14} aria-hidden="true" />
+                  </button>
+                </Table.Th>
+              );
+            })}
+            {canManage && (
+              <Table.Th scope="col">
+                <span className="sr-only">Actions</span>
+              </Table.Th>
+            )}
+          </Table.Tr>
+        </Table.Thead>
+        <Table.Tbody>
+          {sorted.length === 0 && (
+            <Table.Tr>
+              <Table.Td colSpan={COLUMNS.length + (canManage ? 1 : 0)}>No projects match the filters.</Table.Td>
+            </Table.Tr>
+          )}
+          {sorted.map((row) => (
+            <Table.Tr key={row.licencePlate}>
+              <Table.Td>{getProviderLabel(row.provider)}</Table.Td>
+              <Table.Th scope="row" className="font-normal">
+                <Link
+                  href={`/public-cloud/products/${row.licencePlate}/edit`}
+                  className="text-blue-700 underline"
+                  aria-label={`${row.licencePlate}, open ${row.name}`}
+                >
+                  {row.licencePlate}
+                </Link>
+              </Table.Th>
+              <Table.Td>{row.name}</Table.Td>
+              <Table.Td title={row.ministryName}>{row.ministryCode}</Table.Td>
+              <Table.Td className="text-right whitespace-nowrap">
+                {row.lastActualYear && row.lastActualMonth ? (
+                  <>
+                    {formatCad(row.lastActualCad)}
+                    <div className="text-xs text-gray-600">
+                      {formatMonthLabel(row.lastActualYear, row.lastActualMonth)}
+                    </div>
+                  </>
+                ) : (
+                  <span className="text-gray-600">No actual</span>
+                )}
+              </Table.Td>
+              <Table.Td className="text-right">{formatCad(row.forecastAvgCad)}</Table.Td>
+              <Table.Td className="text-right">
+                {formatCad(row.sizingBasisCad)}
+                {row.noSpendData && <div className="text-xs font-semibold text-amber-800">No spend data</div>}
+              </Table.Td>
+              <Table.Td>
+                <SizeBadge size={row.size} />
+                {row.source === 'OVERRIDE' && row.computedSize && (
+                  <div className="text-xs text-gray-600">Calculated {row.computedSize}</div>
+                )}
+              </Table.Td>
+              <Table.Td>
+                <SizeSourceBadge source={row.source} />
+                {row.overrideReason && <div className="text-xs text-gray-600 max-w-48">{row.overrideReason}</div>}
+              </Table.Td>
+              <Table.Td className="text-right">{formatCad(row.monthlyCentralCostCad)}</Table.Td>
+              <Table.Td className="text-right">{formatCad(row.annualCentralCostCad)}</Table.Td>
+              {canManage && (
+                <Table.Td>
+                  <Menu position="bottom-end" withinPortal>
+                    <Menu.Target>
+                      <Button
+                        size="xs"
+                        variant="default"
+                        rightSection={<IconChevronDown size={14} aria-hidden="true" />}
+                        aria-label={`Actions for ${row.licencePlate}`}
+                      >
+                        Actions
+                      </Button>
+                    </Menu.Target>
+                    <Menu.Dropdown>
+                      <Menu.Item onClick={() => onAction('resize', row)}>Re-run sizing</Menu.Item>
+                      <Menu.Item onClick={() => onAction('override', row)}>Override size</Menu.Item>
+                      {row.source === 'OVERRIDE' && (
+                        <Menu.Item onClick={() => onAction('remove-override', row)}>Remove override</Menu.Item>
+                      )}
+                      <Menu.Item onClick={() => onAction('history', row)}>Size history</Menu.Item>
+                    </Menu.Dropdown>
+                  </Menu>
+                </Table.Td>
+              )}
+            </Table.Tr>
+          ))}
+        </Table.Tbody>
+      </Table>
+    </div>
+  );
+}

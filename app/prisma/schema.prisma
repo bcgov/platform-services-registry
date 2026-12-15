@@ -979,3 +979,74 @@ model SpendFlag {
   @@index([licencePlate, year, month])
   @@index([ruleId])
 }
+
+enum CentralCostSize {
+  S
+  M
+  L
+  XL
+}
+
+enum CentralCostSizeSource {
+  SIZING_RUN
+  OVERRIDE
+}
+
+enum CentralCostProviderGroup {
+  AWS
+  AZURE
+}
+
+type CentralCostRate {
+  providerGroup CentralCostProviderGroup
+  size          CentralCostSize
+  monthlyCad    Float
+}
+
+/// Public Cloud TCO showback rate card, one fiscal year (April to March) per row.
+/// Append-only (FOIPPA): an edit creates a new row that supersedes the current one.
+/// The current version for a fiscal year is the newest row. Showback only, CAD.
+model PublicCloudCentralCostRateCard {
+  id                          String            @id @default(auto()) @map("_id") @db.ObjectId
+  /// Calendar year the fiscal year starts in: 2026 is FY26/27.
+  fiscalYearStart             Int
+  annualCentralCostCad        Float
+  /// Central cost recovered outside the registry (for example GCP projects).
+  recoveredOutsideRegistryCad Float             @default(0)
+  /// Inclusive lower bounds of the monthly sizing basis (S starts at 0).
+  lowerBoundM                 Float
+  lowerBoundL                 Float
+  lowerBoundXL                Float
+  rates                       CentralCostRate[]
+  createdBy                   String
+  createdAt                   DateTime          @default(now())
+  supersedesId                String?           @db.ObjectId
+
+  @@index([fiscalYearStart, createdAt])
+}
+
+/// A project's T-shirt size for a fiscal year, written by a sizing run or an
+/// admin override. Append-only (FOIPPA): the current size is the newest row.
+model PublicCloudProductCentralCostSize {
+  id              String                @id @default(auto()) @map("_id") @db.ObjectId
+  licencePlate    String
+  fiscalYearStart Int
+  size            CentralCostSize
+  source          CentralCostSizeSource
+  /// What the sizing rule gave; kept when an admin overrides the size.
+  computedSize    CentralCostSize
+  lastActualCad   Float
+  lastActualYear  Int?
+  lastActualMonth Int?
+  forecastAvgCad  Float
+  sizingBasisCad  Float
+  overrideReason  String?
+  /// Groups the rows written by one "size all projects" run.
+  sizingRunId     String?
+  createdBy       String
+  createdAt       DateTime              @default(now())
+  supersedesId    String?               @db.ObjectId
+
+  @@index([fiscalYearStart, createdAt])
+  @@index([licencePlate, fiscalYearStart, createdAt])
+}

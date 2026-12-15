@@ -1,0 +1,374 @@
+import { expect } from '@jest/globals';
+import type { Session } from 'next-auth';
+import { nextTwelveMonths } from '@/components/public-cloud/central-cost/central-cost-rules';
+import { lastCompleteMonth } from '@/components/public-cloud/finance/finance-measure-utils';
+import { getFiscalYearStartYear } from '@/components/public-cloud/forecast/forecast-grid-utils';
+import { GlobalRole } from '@/constants';
+import { generateSession } from '@/core/auth-options';
+import prisma from '@/core/prisma';
+import { getRandomOrganization } from '@/helpers/mock-resources/core';
+import { mockNoRoleUsers, upsertMockUser } from '@/helpers/mock-users';
+import { DB_DATA } from '@/jest.mock';
+import { ProjectStatus, Provider } from '@/prisma/client';
+import { mockedGetServerSession, mockSessionByIdirGuid } from '@/services/api-test/core';
+import {
+  getCentralCostCurrentRateCard,
+  getCentralCostExport,
+  getCentralCostHistory,
+  getCentralCostRateCards,
+  getCentralCostReport,
+  getProductCentralCost,
+  postCentralCostOverride,
+  postCentralCostRateCard,
+  postCentralCostSizing,
+} from '@/services/api-test/public-cloud/central-cost';
+
+// Illustrative amounts only (public repository).
+const FY = getFiscalYearStartYear(new Date());
+const owner = mockNoRoleUsers[0];
+const roleUser = mockNoRoleUsers[1];
+
+/**
+ * Sign in as a user holding exactly `role`. The sandbox mock users for
+ * finance-manager and billing-manager share one GUID, so a role-based mock
+ * session cannot tell them apart; build the session directly instead.
+ */
+async function mockSessionByRole(role: GlobalRole) {
+  await upsertMockUser(roleUser);
+  const session = await generateSession({
+    session: {} as Session,
+    token: { name: roleUser.displayName, email: roleUser.email, idirGuid: roleUser.idirGuid } as any,
+    userSession: {
+      roles: [role],
+      idirGuid: roleUser.idirGuid,
+      teams: [],
+      sub: 'test-sub',
+      accessToken: 'test-access',
+      refreshToken: 'test-refresh',
+      idToken: 'test-id',
+    },
+  });
+  mockedGetServerSession.mockResolvedValue(session);
+}
+
+function rateCardBody(overrides: Record<string, unknown> = {}) {
+  return {
+    fiscalYearStart: FY,
+    annualCentralCostCad: 3_000_000,
+    recoveredOutsideRegistryCad: 300_000,
+    lowerBoundM: 500,
+    lowerBoundL: 2_000,
+    lowerBoundXL: 7_500,
+    rates: (['AWS', 'AZURE'] as const).flatMap((providerGroup) => [
+      { providerGroup, size: 'S', monthlyCad: 1_000 },
+      { providerGroup, size: 'M', monthlyCad: 2_000 },
+      { providerGroup, size: 'L', monthlyCad: 4_000 },
+      { providerGroup, size: 'XL', monthlyCad: 8_000 },
+    ]),
+    supersedesId: null,
+    ...overrides,
+  };
+}
+
+let plateCounter = 0;
+async function createProduct(provider: Provider, opts: { status?: ProjectStatus; name?: string } = {}) {
+  const org = DB_DATA.organizations[0] ?? getRandomOrganization();
+  const user = await prisma.user.findFirstOrThrow({ where: { idirGuid: owner.idirGuid } });
+  plateCounter += 1;
+  return prisma.publicCloudProduct.create({
+    data: {
+      licencePlate: `cc${plateCounter}${Date.now().toString(36).slice(-4)}`,
+      name: opts.name ?? `Central cost test ${plateCounter}`,
+      description: 'central cost test',
+      status: opts.status ?? ProjectStatus.ACTIVE,
+      budget: { dev: 0, test: 0, prod: 0, tools: 0 },
+      projectOwnerId: user.id,
+      primaryTechnicalLeadId: user.id,
+      expenseAuthorityId: user.id,
+      organizationId: org.id,
+      provider,
+      requiresNetworking: false,
+      networkingReason: '',
+      providerSelectionReasons: ['Cost Efficiency'],
+      providerSelectionReasonsNote: 'central cost test',
+      environmentsEnabled: {
+        production: true,
+        productionRequiresNetworking: false,
+        test: false,
+        testRequiresNetworking: false,
+        development: false,
+        developmentRequiresNetworking: false,
+        tools: false,
+        toolsRequiresNetworking: false,
+      },
+      billingAccountLinks: [],
+      members: [],
+    },
+  });
+}
+
+async function addForecast(licencePlate: string, monthlyAmount: number) {
+  await prisma.cloudCostForecast.create({
+    data: {
+      licencePlate,
+      monthlyValues: nextTwelveMonths(new Date()).map((m) => ({ ...m, amount: monthlyAmount, currency: 'CAD' })),
+    },
+  });
+}
+
+async function addLastActual(licencePlate: string, provider: Provider, amountCad: number) {
+  const complete = lastCompleteMonth(new Date());
+  await prisma.monthlyProductSpendRollup.create({
+    data: { licencePlate, provider, year: complete.year, month: complete.month, amountCad },
+  });
+}
+
+describe('Public Cloud central cost', () => {
+  const plates: Record<string, string> = {};
+  let rateCardId = '';
+
+  it('denies the report to users without a central cost role', async () => {
+    await mockSessionByIdirGuid(owner.idirGuid);
+    const res = await getCentralCostReport(FY);
+    expect(res.status).toBe(401);
+  });
+
+  it('shows the empty state when there is no rate card (E8)', async () => {
+    const product = await createProduct(Provider.AZURE);
+    plates.empty = product.licencePlate;
+    await mockSessionByIdirGuid(owner.idirGuid);
+    const res = await getProductCentralCost(product.licencePlate);
+    expect(res.status).toBe(200);
+    const data = await res.json();
+    expect(data.rateCard).toBeNull();
+    expect(data.fiscalYear.start).toBe(FY);
+  });
+
+  it('lets a billing reader view but not change the rate card', async () => {
+    await mockSessionByRole(GlobalRole.Billingreader);
+    expect((await getCentralCostReport(FY)).status).toBe(200);
+    expect((await postCentralCostRateCard(rateCardBody())).status).toBe(401);
+  });
+
+  it('lets a finance manager create the rate card, rejecting invalid bounds', async () => {
+    await mockSessionByRole(GlobalRole.FinanceManager);
+    const bad = await postCentralCostRateCard(rateCardBody({ lowerBoundL: 400 }));
+    expect(bad.status).toBe(400);
+
+    const res = await postCentralCostRateCard(rateCardBody());
+    expect(res.status).toBe(201);
+    const card = await res.json();
+    rateCardId = card.id;
+    expect(card.createdBy).toBe(roleUser.email);
+    expect(card.supersedesId).toBeNull();
+  });
+
+  it('sizes all active projects and keeps the inputs used (T1 to T4, E9)', async () => {
+    const azure = await createProduct(Provider.AZURE);
+    await addLastActual(azure.licencePlate, Provider.AZURE, 1_800);
+    await addForecast(azure.licencePlate, 2_400);
+    plates.azureL = azure.licencePlate;
+
+    const lza = await createProduct(Provider.AWS_LZA);
+    await addLastActual(lza.licencePlate, Provider.AWS_LZA, 9_000);
+    await addForecast(lza.licencePlate, 6_000);
+    plates.lzaXL = lza.licencePlate;
+
+    const classic = await createProduct(Provider.AWS);
+    await addForecast(classic.licencePlate, 300);
+    plates.classicS = classic.licencePlate;
+
+    const archived = await createProduct(Provider.AZURE, { status: ProjectStatus.INACTIVE });
+    await addForecast(archived.licencePlate, 50_000);
+    plates.archived = archived.licencePlate;
+
+    await mockSessionByRole(GlobalRole.FinanceManager);
+    const res = await postCentralCostSizing({ fiscalYearStart: FY });
+    expect(res.status).toBe(200);
+    const run = await res.json();
+    // empty (no spend data), Azure, LZA and classic; archived excluded.
+    expect(run.projectCount).toBe(4);
+
+    const report = await (await getCentralCostReport(FY)).json();
+    const byPlate = new Map(report.rows.map((row: any) => [row.licencePlate, row]));
+    expect(byPlate.has(plates.archived)).toBe(false);
+
+    expect(byPlate.get(plates.azureL)).toMatchObject({
+      size: 'L',
+      source: 'SIZING_RUN',
+      lastActualCad: 1_800,
+      forecastAvgCad: 2_400,
+      sizingBasisCad: 2_400,
+      monthlyCentralCostCad: 4_000,
+      annualCentralCostCad: 48_000,
+    });
+    expect(byPlate.get(plates.lzaXL)).toMatchObject({
+      size: 'XL',
+      sizingBasisCad: 9_000,
+      monthlyCentralCostCad: 8_000,
+    });
+    expect(byPlate.get(plates.classicS)).toMatchObject({
+      size: 'S',
+      providerGroup: 'AWS',
+      lastActualYear: null,
+      sizingBasisCad: 300,
+      monthlyCentralCostCad: 1_000,
+    });
+    expect(byPlate.get(plates.empty)).toMatchObject({ size: 'S', noSpendData: true });
+
+    // 4 projects: 4,000 + 8,000 + 1,000 + 1,000 = 14,000 a month = 168,000 a year.
+    expect(report.summary.totalAnnualCad).toBe(168_000);
+    expect(report.totals.unallocated.amountCad).toBe(3_000_000 - 300_000 - 168_000);
+  });
+
+  it('shows a project created after the run as estimated, not yet sized (2.4)', async () => {
+    const late = await createProduct(Provider.AZURE);
+    await addForecast(late.licencePlate, 600);
+    plates.lateM = late.licencePlate;
+
+    await mockSessionByRole(GlobalRole.FinanceManager);
+    const report = await (await getCentralCostReport(FY)).json();
+    const row = report.rows.find((r: any) => r.licencePlate === late.licencePlate);
+    expect(row).toMatchObject({ size: 'M', source: 'ESTIMATED', sizedAt: null, monthlyCentralCostCad: 2_000 });
+  });
+
+  it('overrides a size with a reason and keeps it through a re-run (T8, E11)', async () => {
+    await mockSessionByRole(GlobalRole.PublicAdmin);
+    const noReason = await postCentralCostOverride({
+      fiscalYearStart: FY,
+      licencePlate: plates.azureL,
+      size: 'M',
+      reason: '   ',
+    });
+    expect(noReason.status).toBe(400);
+
+    const res = await postCentralCostOverride({
+      fiscalYearStart: FY,
+      licencePlate: plates.azureL,
+      size: 'M',
+      reason: 'Borderline project',
+    });
+    expect(res.status).toBe(201);
+
+    const rerun = await postCentralCostSizing({ fiscalYearStart: FY, licencePlate: plates.azureL });
+    expect((await rerun.json()).overridesKept).toBe(1);
+
+    const report = await (await getCentralCostReport(FY)).json();
+    expect(report.rows.find((r: any) => r.licencePlate === plates.azureL)).toMatchObject({
+      size: 'M',
+      source: 'OVERRIDE',
+      computedSize: 'L',
+      overrideReason: 'Borderline project',
+      monthlyCentralCostCad: 2_000,
+    });
+
+    const history = await (await getCentralCostHistory(FY, plates.azureL)).json();
+    expect(history.history.map((h: any) => [h.source, h.size, h.computedSize])).toEqual([
+      ['OVERRIDE', 'M', 'L'],
+      ['OVERRIDE', 'M', 'L'],
+      ['SIZING_RUN', 'L', 'L'],
+    ]);
+    expect(history.history[1].createdBy).toBe(roleUser.email);
+  });
+
+  it('removes an override back to the calculated size, with a reason', async () => {
+    await mockSessionByRole(GlobalRole.PublicAdmin);
+    const res = await postCentralCostOverride({
+      fiscalYearStart: FY,
+      licencePlate: plates.azureL,
+      size: null,
+      reason: 'Spend confirmed',
+    });
+    expect(res.status).toBe(201);
+    const report = await (await getCentralCostReport(FY)).json();
+    expect(report.rows.find((r: any) => r.licencePlate === plates.azureL)).toMatchObject({
+      size: 'L',
+      source: 'SIZING_RUN',
+      overrideReason: null,
+    });
+    const again = await postCentralCostOverride({
+      fiscalYearStart: FY,
+      licencePlate: plates.azureL,
+      size: null,
+      reason: 'twice',
+    });
+    expect(again.status).toBe(400);
+  });
+
+  it('keeps every rate card version and applies a change immediately (T11, E7)', async () => {
+    await mockSessionByRole(GlobalRole.FinanceManager);
+    const updated = rateCardBody({
+      supersedesId: rateCardId,
+      rates: rateCardBody().rates.map((r) =>
+        r.providerGroup === 'AWS' && r.size === 'XL' ? { ...r, monthlyCad: 8_400 } : r,
+      ),
+    });
+    const res = await postCentralCostRateCard(updated);
+    expect(res.status).toBe(201);
+    const card = await res.json();
+    expect(card.supersedesId).toBe(rateCardId);
+
+    // A second editor still holding the old version is refused, not silently overwritten.
+    const stale = await postCentralCostRateCard(rateCardBody({ supersedesId: rateCardId }));
+    expect(stale.status).toBe(409);
+
+    const report = await (await getCentralCostReport(FY)).json();
+    expect(report.rows.find((r: any) => r.licencePlate === plates.lzaXL).monthlyCentralCostCad).toBe(8_400);
+
+    const cards = await (await getCentralCostRateCards(FY)).json();
+    expect(cards.current.id).toBe(card.id);
+    expect(cards.history).toHaveLength(2);
+    expect(cards.history.every((h: any) => h.createdBy && h.createdAt)).toBe(true);
+  });
+
+  it('hides rate card history from viewers who cannot manage it (1.2)', async () => {
+    await mockSessionByRole(GlobalRole.Billingreader);
+    const cards = await (await getCentralCostRateCards(FY)).json();
+    expect(cards.current).not.toBeNull();
+    expect(cards.history).toBeNull();
+    expect((await postCentralCostSizing({ fiscalYearStart: FY })).status).toBe(401);
+  });
+
+  it('shows the project section with size, central cost and TCO to the product team', async () => {
+    await mockSessionByIdirGuid(owner.idirGuid);
+    const res = await getProductCentralCost(plates.lzaXL);
+    expect(res.status).toBe(200);
+    const data = await res.json();
+    expect(data.size).toMatchObject({ size: 'XL', source: 'SIZING_RUN' });
+    expect(data.monthlyCentralCostCad).toBe(8_400);
+    expect(data.annualCentralCostCad).toBe(100_800);
+    expect(data.rateCard.rates).toHaveLength(4);
+    expect(data.rateCard.rates.every((r: any) => r.providerGroup === 'AWS')).toBe(true);
+    expect(data.tco).toHaveLength(2);
+    expect(data.tco[0].centralCostCad).toBe(100_800);
+    expect(data.tco[0].tcoCad).toBe(data.tco[0].forecastSpendCad + 100_800);
+    // No next-FY rate card yet: this year's rates are used and noted.
+    expect(data.tco[1].note).toMatch(/rates are not set yet/);
+  });
+
+  it('gives any signed-in user the current rate card for the new request estimate', async () => {
+    await mockSessionByIdirGuid(owner.idirGuid);
+    const res = await getCentralCostCurrentRateCard();
+    expect(res.status).toBe(200);
+    const data = await res.json();
+    expect(data.rateCard.rates).toHaveLength(8);
+    expect(data.rateCard.annualCentralCostCad).toBeUndefined();
+  });
+
+  it('exports the filtered list and summary as CSV with the showback notice (5.4, 6.1)', async () => {
+    await mockSessionByRole(GlobalRole.Billingreader);
+    const res = await getCentralCostExport({ fiscalYear: FY, format: 'csv', provider: 'AWS' });
+    expect(res.status).toBe(200);
+    const csv = await res.text();
+    expect(csv.split('\n')[0]).toBe('Showback only. Not an invoice.');
+    expect(csv).toContain(plates.lzaXL);
+    expect(csv).toContain(plates.classicS);
+    expect(csv).not.toContain(plates.azureL);
+    expect(csv).toContain('Summary by provider and size');
+    expect(csv).toContain('Unallocated (CAD)');
+
+    const xlsx = await getCentralCostExport({ fiscalYear: FY, format: 'xlsx' });
+    expect(xlsx.status).toBe(200);
+    expect(xlsx.headers.get('Content-Type')).toContain('spreadsheetml');
+  });
+});

@@ -122,6 +122,7 @@ nav:
     - Request Workflow: business-logic/public-cloud/request-workflow.md
     - EMou Workflow: business-logic/public-cloud/emou-workflow.md
     - Email Scenario: business-logic/public-cloud/email-scenario.md
+    - Central Cost (TCO Showback): business-logic/public-cloud/central-cost-showback.md
 - Research:
   - research/gold-migration-and-dr.md
   - research/source-of-truth-of-idir.md
