@@ -6,10 +6,12 @@ import {
   InternalServerErrorResponse,
   OkResponse,
   UnauthorizedResponse,
+  UnprocessableEntityResponse,
 } from '@/core/responses';
 import {
   ingestFailureMessage,
   isClientIngestError,
+  isEmptyReplaceRefusedError,
   isIngestAlreadyRunningError,
 } from '@/services/public-cloud-finance/ingest/ingest-errors';
 import { persistBillingPeriod } from '@/services/public-cloud-finance/ingest/persist-billing-period';
@@ -38,11 +40,13 @@ export const POST = createApiHandler({
       period: { year: body.year, month: body.month },
       triggeredBy,
       lines: body.lines,
+      allowEmptyReplace: body.allowEmptyReplace ?? false,
     });
     return OkResponse(result);
   } catch (error) {
     const message = ingestFailureMessage(error);
     if (isIngestAlreadyRunningError(error)) return ConflictResponse(message);
+    if (isEmptyReplaceRefusedError(error)) return UnprocessableEntityResponse(message);
     if (isClientIngestError(error)) return BadRequestResponse(message);
     return InternalServerErrorResponse(message);
   }

@@ -35,6 +35,8 @@ with DAG(
             "kc_realm": KEYCLOAK_REALM,
             "kc_client_id": FINANCE_SA_ID,
             "kc_client_secret": FINANCE_SA_SECRET,
+            # Keep saves and retries inside the task timeout; leftover months are retried next run.
+            "time_budget_seconds": 18 * 60,
             "fetch_rows": make_dev_fetch_rows(),
         },
         execution_timeout=timedelta(minutes=20),

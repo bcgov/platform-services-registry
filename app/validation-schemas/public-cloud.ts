@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import {
   FISCAL_FORECAST_HORIZON_MONTHS,
-  isForecastHorizonComplete,
+  isSubmittedForecastHorizonComplete,
 } from '@/components/public-cloud/forecast/forecast-grid-utils';
 import {
   publicCloudNetworkingReasonMaxLength,
@@ -170,7 +170,7 @@ export const publicCloudCreateForecastRequiredMessage = `Enter a forecast amount
 const publicCloudCreateForecastSchema = z
   .union([z.array(forecastMonthlyValueSchema), z.undefined()])
   .superRefine((values, ctx) => {
-    if (!isForecastHorizonComplete(values ?? [])) {
+    if (!isSubmittedForecastHorizonComplete(values ?? [])) {
       ctx.addIssue({
         code: 'custom',
         message: publicCloudCreateForecastRequiredMessage,
