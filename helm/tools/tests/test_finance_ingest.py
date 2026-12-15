@@ -239,9 +239,10 @@ class FetchBudgetTests(unittest.TestCase):
         self.assertEqual(session.posts, [])
 
     def test_azure_query_stops_before_posting_when_budget_is_gone(self):
+        deadline = time.monotonic() + 5
         with patch("_azure_cost_query.requests.post") as post:
             with self.assertRaises(BudgetExhaustedError):
-                _post_azure_cost_query("https://example/query", "token", {}, deadline=time.monotonic() + 5)
+                _post_azure_cost_query("https://example/query", "token", {}, deadline=deadline)
         post.assert_not_called()
 
     def test_azure_request_timeout_is_capped_by_budget(self):
