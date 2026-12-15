@@ -12,8 +12,8 @@ export default function CentralCostSummary({ report }: Readonly<{ report: Centra
         Summary, all active projects
       </h2>
 
-      <div className="overflow-x-auto">
-        <Table withTableBorder className="max-w-3xl">
+      <div className="relative overflow-x-auto">
+        <Table withTableBorder captionSide="top" className="max-w-3xl">
           <caption className="text-left text-sm font-semibold mb-1">
             Projects and central cost by provider and size, {report.fiscalYearLabel}
           </caption>

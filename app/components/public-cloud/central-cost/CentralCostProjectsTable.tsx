@@ -78,8 +78,8 @@ export default function CentralCostProjectsTable({
     setSort((prev) => (prev.key === key ? { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: 'asc' }));
 
   return (
-    <div className="overflow-x-auto rounded border border-gray-200 bg-white">
-      <Table striped highlightOnHover className="min-w-full text-sm">
+    <div className="relative overflow-x-auto rounded border border-gray-200 bg-white">
+      <Table striped highlightOnHover className="min-w-[72rem] text-sm">
         <caption className="sr-only">{caption}</caption>
         <Table.Thead>
           <Table.Tr>

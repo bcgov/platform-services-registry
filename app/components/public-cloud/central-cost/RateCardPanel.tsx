@@ -29,8 +29,8 @@ export function apiErrorMessage(error: unknown, fallback: string) {
 
 function RatesTable({ card, caption }: Readonly<{ card: RateCardDto; caption: string }>) {
   return (
-    <div className="overflow-x-auto">
-      <Table withTableBorder className="max-w-3xl">
+    <div className="relative overflow-x-auto">
+      <Table withTableBorder captionSide="top" className="max-w-3xl">
         <caption className="text-left text-sm font-semibold mb-1">{caption}</caption>
         <Table.Thead>
           <Table.Tr>
@@ -245,8 +245,8 @@ function RateCardEditor({
 
 function RateCardHistory({ history }: Readonly<{ history: RateCardDto[] }>) {
   return (
-    <div className="overflow-x-auto">
-      <Table withTableBorder striped>
+    <div className="relative overflow-x-auto">
+      <Table withTableBorder striped captionSide="top">
         <caption className="text-left text-sm font-semibold mb-1">
           Change history (newest first). Versions cannot be edited.
         </caption>

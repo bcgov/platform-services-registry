@@ -1,6 +1,6 @@
 'use client';
 
-import { Alert, Badge, Table } from '@mantine/core';
+import { Alert, Table } from '@mantine/core';
 import { IconInfoCircle } from '@tabler/icons-react';
 import {
   CENTRAL_COST_SIZES,
@@ -20,12 +20,21 @@ import {
 } from './central-cost-rules';
 
 // Colour is a secondary cue only; the size letter and source are always written out (WCAG 1.4.1).
-const SIZE_COLORS: Record<CentralCostSize, string> = { S: 'teal', M: 'blue', L: 'violet', XL: 'orange' };
-const SOURCE_COLORS: Record<CentralCostSizeSource, string> = {
-  SIZING_RUN: 'gray',
-  OVERRIDE: 'yellow',
-  ESTIMATED: 'cyan',
+const SIZE_CLASSES: Record<CentralCostSize, string> = {
+  S: 'bg-teal-50 text-teal-900 border-teal-300',
+  M: 'bg-blue-50 text-blue-900 border-blue-300',
+  L: 'bg-violet-50 text-violet-900 border-violet-300',
+  XL: 'bg-orange-50 text-orange-900 border-orange-300',
 };
+const SOURCE_CLASSES: Record<CentralCostSizeSource, string> = {
+  SIZING_RUN: 'bg-white text-gray-800 border-gray-400',
+  OVERRIDE: 'bg-yellow-50 text-yellow-900 border-yellow-400',
+  ESTIMATED: 'bg-white text-cyan-900 border-cyan-400',
+};
+
+// Plain label rather than Mantine Badge: Badge ellipsizes to nothing in auto-width table cells.
+const LABEL_BASE =
+  'inline-flex shrink-0 items-center whitespace-nowrap rounded border px-2 py-0.5 text-xs font-semibold';
 
 export function ShowbackNotice({ className = '' }: Readonly<{ className?: string }>) {
   return (
@@ -38,19 +47,11 @@ export function ShowbackNotice({ className = '' }: Readonly<{ className?: string
 
 export function SizeBadge({ size }: Readonly<{ size: CentralCostSize | null }>) {
   if (!size) return <span className="text-gray-600">Not sized</span>;
-  return (
-    <Badge color={SIZE_COLORS[size]} variant="light" radius="sm" aria-label={`Size ${size}`}>
-      Size {size}
-    </Badge>
-  );
+  return <span className={`${LABEL_BASE} ${SIZE_CLASSES[size]}`}>Size {size}</span>;
 }
 
 export function SizeSourceBadge({ source }: Readonly<{ source: CentralCostSizeSource }>) {
-  return (
-    <Badge color={SOURCE_COLORS[source]} variant="outline" radius="sm">
-      {SIZE_SOURCE_LABELS[source]}
-    </Badge>
-  );
+  return <span className={`${LABEL_BASE} ${SOURCE_CLASSES[source]}`}>{SIZE_SOURCE_LABELS[source]}</span>;
 }
 
 export function formatShortDate(iso: string) {
@@ -154,8 +155,8 @@ export function TcoTable({
   rows,
 }: Readonly<{ caption: string; rows: Array<TcoBreakdown & { label: string; note?: string | null }> }>) {
   return (
-    <div className="overflow-x-auto">
-      <Table withTableBorder className="max-w-2xl">
+    <div className="relative overflow-x-auto">
+      <Table withTableBorder captionSide="top" className="max-w-2xl">
         <caption className="text-left text-sm font-semibold mb-1">{caption}</caption>
         <Table.Thead>
           <Table.Tr>
@@ -204,8 +205,8 @@ export function ProviderRateCardTable({
   currentSize: CentralCostSize | null;
 }>) {
   return (
-    <div className="overflow-x-auto">
-      <Table withTableBorder className="max-w-2xl">
+    <div className="relative overflow-x-auto">
+      <Table withTableBorder captionSide="top" className="max-w-2xl">
         <caption className="text-left text-sm font-semibold mb-1">
           {fiscalYearLabel} rate card, {PROVIDER_GROUP_LABELS[providerGroup]}
         </caption>
