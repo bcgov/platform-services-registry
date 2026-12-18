@@ -150,6 +150,68 @@ async function getUserRolesLookup(users: SearchUser[], kcAdminClient: Awaited<Re
   };
 }
 
+interface RawIncompleteUser {
+  _id?: string | { $oid?: string };
+  email?: unknown;
+  idirGuid?: unknown;
+  archived?: unknown;
+}
+
+interface IncompleteUserRecord {
+  id: string;
+  email: string;
+  idirGuid: string | null | undefined;
+  archived: boolean;
+}
+
+const MISSING_IDIR_GUID_FILTER = {
+  $or: [{ idirGuid: { $exists: false } }, { idirGuid: null }, { idirGuid: '' }],
+};
+
+function extractRawObjectId(rawId: unknown): string | null {
+  if (typeof rawId === 'string' && rawId.length > 0) {
+    return rawId;
+  }
+
+  if (rawId && typeof rawId === 'object' && '$oid' in rawId) {
+    const oid = (rawId as { $oid?: unknown }).$oid;
+    if (typeof oid === 'string' && oid.length > 0) {
+      return oid;
+    }
+  }
+
+  return null;
+}
+
+async function findUsersMissingIdirGuid(): Promise<IncompleteUserRecord[]> {
+  const rawResult = await prisma.user.findRaw({
+    filter: MISSING_IDIR_GUID_FILTER,
+    options: {
+      projection: { _id: 1, email: 1, idirGuid: 1, archived: 1 },
+    },
+  });
+
+  if (!Array.isArray(rawResult)) {
+    return [];
+  }
+
+  const users: IncompleteUserRecord[] = [];
+
+  for (const doc of rawResult as RawIncompleteUser[]) {
+    const id = extractRawObjectId(doc?._id);
+    if (!id) continue;
+
+    users.push({
+      id,
+      email: typeof doc.email === 'string' ? doc.email : '',
+      idirGuid: typeof doc.idirGuid === 'string' || doc.idirGuid === null ? doc.idirGuid : undefined,
+      archived: Boolean(doc.archived),
+    });
+  }
+
+  return users;
+}
+
 export async function searchUsers({
   skip,
   take,
@@ -168,25 +230,42 @@ export async function searchUsers({
     ({ skip, take } = parsePaginationParams(page, pageSize, 10));
   }
 
-  const where: Prisma.UserWhereInput = extraFilter ?? {};
   const orderBy = { [sortKey || defaultSortKey]: Prisma.SortOrder[sortOrder] };
 
   if (search === '*') search = '';
 
+  const missingIdirGuidUsers = await findUsersMissingIdirGuid();
+  const nonStringIdirGuidIds = missingIdirGuidUsers.filter((u) => typeof u.idirGuid !== 'string').map((u) => u.id);
+
+  const andConditions: Prisma.UserWhereInput[] = [];
+
+  if (extraFilter) {
+    andConditions.push(extraFilter);
+  }
+
+  if (nonStringIdirGuidIds.length > 0) {
+    andConditions.push({ id: { notIn: nonStringIdirGuidIds } });
+  }
+
   if (search) {
     const searchCriteria: Prisma.StringFilter<'User'> = { contains: search, mode: 'insensitive' };
 
-    where.OR = [
-      { firstName: searchCriteria },
-      { lastName: searchCriteria },
-      { email: searchCriteria },
-      { officeLocation: searchCriteria },
-      { jobTitle: searchCriteria },
-      { ministry: searchCriteria },
-    ];
+    andConditions.push({
+      OR: [
+        { firstName: searchCriteria },
+        { lastName: searchCriteria },
+        { email: searchCriteria },
+        { officeLocation: searchCriteria },
+        { jobTitle: searchCriteria },
+        { ministry: searchCriteria },
+      ],
+    });
   }
 
-  const [data, totalCount, missingIdirGuidUser] = await Promise.all([
+  const where: Prisma.UserWhereInput =
+    andConditions.length === 0 ? {} : andConditions.length === 1 ? andConditions[0] : { AND: andConditions };
+
+  const [data, totalCount] = await Promise.all([
     prisma.user.findMany({
       where,
       skip,
@@ -216,17 +295,9 @@ export async function searchUsers({
     prisma.user.count({
       where,
     }),
-    prisma.user.findFirst({
-      where: {
-        OR: [{ idirGuid: undefined }, { idirGuid: '' }],
-      },
-      select: {
-        idirGuid: true,
-      },
-    }),
   ]);
 
-  const allUsersHaveIdirGuid = !missingIdirGuidUser;
+  const allUsersHaveIdirGuid = missingIdirGuidUsers.length === 0;
   return { data, totalCount, allUsersHaveIdirGuid };
 }
 
@@ -576,23 +647,15 @@ export async function getUsersInfoByIds(ids: (string | null | undefined)[]) {
 }
 
 export async function fixUsersMissingIdirGuid() {
-  const users = await prisma.user.findMany({
-    where: {
-      OR: [{ idirGuid: undefined }, { idirGuid: '' }],
-    },
-    select: {
-      id: true,
-      email: true,
-      idirGuid: true,
-      archived: true,
-    },
-  });
+  const users = await findUsersMissingIdirGuid();
 
   const results: Array<{ id: string; email: string; outcome: Outcome; error?: string }> = [];
 
   for (const u of users) {
+    if (typeof u.idirGuid === 'string' && u.idirGuid.trim() !== '') continue;
+
     try {
-      await prisma.user.delete({ where: { id: u.id } });
+      await prisma.user.delete({ where: { id: u.id }, select: { id: true } });
       results.push({ id: u.id, email: u.email, outcome: 'deleted' });
     } catch (err: any) {
       await prisma.user.update({

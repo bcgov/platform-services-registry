@@ -35,7 +35,7 @@ export async function searchUsers(data: UserSearchBody) {
 }
 
 export async function deleteIncompleteUsers() {
-  const result = await instance.get<DeleteIncompleteUserResult>('/search/incomplete').then((res) => res.data);
+  const result = await instance.post<DeleteIncompleteUserResult>('/search/incomplete').then((res) => res.data);
   return result;
 }
 

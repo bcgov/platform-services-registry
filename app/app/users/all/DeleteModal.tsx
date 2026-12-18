@@ -1,10 +1,91 @@
 'use client';
 
-import { Divider, LoadingOverlay, Box, Text } from '@mantine/core';
-import { useQuery } from '@tanstack/react-query';
+import { Alert, Box, Button, Divider, Group, LoadingOverlay, Text } from '@mantine/core';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import SimpleTable from '@/components/generic/simple-table/SimpleTable';
 import { createModal } from '@/core/modal';
 import { deleteIncompleteUsers } from '@/services/backend/user';
+
+export function DeleteIncompleteUsersModalContent({ closeModal }: { closeModal: () => void }) {
+  const queryClient = useQueryClient();
+  const {
+    data,
+    isPending,
+    isError,
+    error,
+    mutate: runCleanup,
+  } = useMutation({
+    mutationFn: () => deleteIncompleteUsers(),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['users'] });
+    },
+  });
+
+  const columns = [
+    { label: 'Email', value: 'email' },
+    {
+      label: 'Outcome',
+      value: 'outcome',
+    },
+    {
+      label: 'Error',
+      value: 'error',
+    },
+  ];
+
+  const results = data?.results ?? [];
+
+  return (
+    <Box pos="relative">
+      <LoadingOverlay
+        loaderProps={{ size: 'lg' }}
+        visible={isPending}
+        zIndex={1000}
+        overlayProps={{ radius: 'sm', blur: 2 }}
+      />
+      {!data ? (
+        <>
+          <Text size="sm">
+            This action will delete user records that are missing an IDIR GUID. Any incomplete user record that cannot
+            be deleted due to existing references will be archived instead.
+          </Text>
+          {isError && (
+            <Alert color="red" mt="md" title="Cleanup failed">
+              {error instanceof Error ? error.message : 'An unexpected error occurred while cleaning up users.'}
+            </Alert>
+          )}
+          <Divider my="md" />
+          <Group justify="flex-end">
+            <Button color="gray" variant="default" disabled={isPending} onClick={() => closeModal()}>
+              Cancel
+            </Button>
+            <Button color="danger" variant="filled" loading={isPending} onClick={() => runCleanup()}>
+              Delete Incomplete Users
+            </Button>
+          </Group>
+        </>
+      ) : (
+        <>
+          <Text size="lg" fw={600}>
+            Users without IDIR GUID (processed): {data.count}
+          </Text>
+          <Text size="lg" fw={600}>
+            Deleted: {data.deleted}
+          </Text>
+          <Text size="lg" fw={600}>
+            Archived (error): {data.archivedDueToError}
+          </Text>
+          <Divider my="md" />
+          <SimpleTable className="mt-2" columns={columns} data={results} />
+          <Divider my="md" />
+          <Group justify="flex-end">
+            <Button onClick={() => closeModal()}>Close</Button>
+          </Group>
+        </>
+      )}
+    </Box>
+  );
+}
 
 export const openDeleteModal = createModal<{}, {}>({
   settings: {
@@ -14,47 +95,7 @@ export const openDeleteModal = createModal<{}, {}>({
     closeOnClickOutside: false,
   },
   Component: function ({ closeModal }) {
-    const { data, isLoading } = useQuery({
-      queryKey: ['users-missing-idirGuid:delete'],
-      queryFn: () => deleteIncompleteUsers(),
-    });
-
-    const columns = [
-      { label: 'Email', value: 'email' },
-      {
-        label: 'Outcome',
-        value: 'outcome',
-      },
-      {
-        label: 'Error',
-        value: 'error',
-      },
-    ];
-
-    const results = data?.results ?? [];
-
-    return (
-      <Box pos="relative">
-        <LoadingOverlay
-          loaderProps={{ size: 'lg' }}
-          visible={isLoading}
-          zIndex={1000}
-          overlayProps={{ radius: 'sm', blur: 2 }}
-        />
-        <Text size="lg" fw={600}>
-          Users without IDIR GUID (processed): {data?.count ?? 0}
-        </Text>
-        <Text size="lg" fw={600}>
-          Deleted: {data?.deleted ?? 0}
-        </Text>
-        <Text size="lg" fw={600}>
-          Archived (error): {data?.archivedDueToError ?? 0}
-        </Text>
-        <Divider my="md" />
-        <SimpleTable className="mt-2" columns={columns} data={results} />
-        <Divider my="md" />
-      </Box>
-    );
+    return <DeleteIncompleteUsersModalContent closeModal={closeModal} />;
   },
   onClose: () => {},
 });
