@@ -1,12 +1,19 @@
 import { z } from 'zod';
-import { removeUserFromGroup } from '@/app/api/public-cloud/aws-roles/helpers';
+import {
+  isValidProductRoleGroup,
+  licencePlateSchema,
+  removeUserFromGroup,
+} from '@/app/api/public-cloud/aws-roles/helpers';
 import { GlobalRole } from '@/constants';
 import createApiHandler from '@/core/api-handler';
-import { OkResponse } from '@/core/responses';
+import { BadRequestResponse, OkResponse, UnauthorizedResponse } from '@/core/responses';
+import { Provider } from '@/prisma/client';
+import { models } from '@/services/db';
 
 const queryParamSchema = z.object({
-  userId: z.string(),
-  groupId: z.string(),
+  licencePlate: licencePlateSchema,
+  userId: z.string().min(1),
+  groupId: z.string().min(1),
 });
 
 const apiHandler = createApiHandler({
@@ -15,12 +22,19 @@ const apiHandler = createApiHandler({
 });
 
 export const DELETE = apiHandler(async ({ queryParams, session }) => {
-  const { userId, groupId } = queryParams;
+  const { licencePlate, userId, groupId } = queryParams;
+  const { data: product } = await models.publicCloudProduct.get({ where: { licencePlate } }, session);
 
-  let result;
-  if (userId && groupId) {
-    result = await removeUserFromGroup(userId, groupId);
+  if (!product || product.provider !== Provider.AWS || !product._permissions.manageMembers) {
+    return UnauthorizedResponse();
   }
+
+  const isValidGroup = await isValidProductRoleGroup(licencePlate, groupId);
+  if (!isValidGroup) {
+    return BadRequestResponse('invalid group');
+  }
+
+  const result = await removeUserFromGroup(userId, groupId);
 
   return OkResponse({
     data: result,

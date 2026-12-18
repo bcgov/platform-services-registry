@@ -63,8 +63,8 @@ export default function ProductAWSRoles() {
 
   const { data: userAdd, error: fetchingUserAddError } = useQuery<string, Error>({
     queryKey: ['userEmail', userEmail],
-    queryFn: () => addUser(userPrincipalName, userEmail, users?.groupId),
-    enabled: !!userPrincipalName,
+    queryFn: () => addUser(licencePlate, userPrincipalName, userEmail, users?.groupId),
+    enabled: !!licencePlate && !!userPrincipalName && !!users?.groupId,
   });
 
   if (fetchingUserAddError) {
@@ -74,8 +74,8 @@ export default function ProductAWSRoles() {
 
   const { data: userDel, error: fetchingUserDelError } = useQuery<string, Error>({
     queryKey: ['userId', userId],
-    queryFn: () => deleteUser(userId, users?.groupId),
-    enabled: !!userId,
+    queryFn: () => deleteUser(licencePlate, userId, users?.groupId),
+    enabled: !!licencePlate && !!userId && !!users?.groupId,
   });
 
   if (fetchingUserDelError) {

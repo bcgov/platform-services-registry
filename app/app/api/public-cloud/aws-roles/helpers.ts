@@ -5,6 +5,7 @@ import _compact from 'lodash-es/compact';
 import _kebabCase from 'lodash-es/kebabCase';
 import _startCase from 'lodash-es/startCase';
 import _uniq from 'lodash-es/uniq';
+import { z } from 'zod';
 import {
   AWS_ROLES_BASE_URL,
   AWS_ROLES_REALM_NAME,
@@ -16,6 +17,20 @@ import { logger } from '@/core/logging';
 import { getUser } from '@/services/msgraph';
 
 const PROJECT_GROUP = 'Project Team Groups';
+
+export const LICENCE_PLATE_REGEX = /^[a-z0-9]{6}$/i;
+
+export const licencePlateSchema = z.string().regex(LICENCE_PLATE_REGEX, 'Invalid licence plate');
+
+const UPN_REGEX = /^[a-z0-9._+#-]+@[a-z0-9.-]+\.[a-z]{2,}$/i;
+
+export function isValidUserPrincipalName(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.includes('..')) return false;
+  return UPN_REGEX.test(trimmed);
+}
+
+export const userPrincipalNameSchema = z.string().trim().refine(isValidUserPrincipalName, 'Invalid userPrincipalName');
 
 export interface User {
   id: string;
@@ -40,7 +55,7 @@ interface PaginationOptions {
   pageSize: number;
 }
 
-const kcAdminClient = new KcAdminClient({
+export const kcAdminClient = new KcAdminClient({
   baseUrl: AWS_ROLES_BASE_URL,
   realmName: AWS_ROLES_REALM_NAME,
 });
@@ -128,12 +143,20 @@ export const addUserToGroup = async (userId: string, groupId: string) => {
   await kcAdminClient.users.addToGroup({ id: userId, groupId: groupId });
 };
 
-export const createKeyCloakUser = async (userPrincipalName: string) => {
+export const createKeyCloakUser = async (
+  userPrincipalName: string,
+): Promise<{ id?: string; email: string } | null> => {
   try {
-    const appUser = await getUser(userPrincipalName);
-    if (!appUser) {
-      logger.error(`createKeyCloakUser: user not found with ${userPrincipalName}`);
-      return;
+    const trimmedUpn = userPrincipalName.trim();
+    if (!isValidUserPrincipalName(trimmedUpn)) {
+      logger.error('createKeyCloakUser: invalid userPrincipalName');
+      return null;
+    }
+
+    const appUser = await getUser(trimmedUpn);
+    if (!appUser?.email) {
+      logger.error(`createKeyCloakUser: user not found with ${trimmedUpn}`);
+      return null;
     }
 
     const userIdirGuid = appUser.idirGuid.toLowerCase();
@@ -155,8 +178,11 @@ export const createKeyCloakUser = async (userPrincipalName: string) => {
         userName: `${userIdirGuid}@${AWS_ROLES_IDENTITY_PROVIDER}`,
       },
     });
+
+    return { id: userRes.id, email: appUser.email };
   } catch (error) {
     logger.error('createKeyCloakUser:', error);
+    return null;
   }
 };
 
@@ -173,7 +199,7 @@ async function findParentGroup(groupName = PROJECT_GROUP) {
   return groups.find((group) => group.name === groupName);
 }
 
-async function listSubGroups({ parentId, search }: { parentId: string; search?: string }) {
+export async function listSubGroups({ parentId, search }: { parentId: string; search?: string }) {
   const subGroups: GroupRepresentation[] = [];
 
   const max = 100;
@@ -183,13 +209,15 @@ async function listSubGroups({ parentId, search }: { parentId: string; search?: 
     const groups = await kcAdminClient.groups.listSubGroups({ parentId, search, first, max });
     subGroups.push(...groups);
     if (groups.length < max) break;
-    first += 1;
+    first += max;
   }
 
   return subGroups;
 }
 
-async function getProductRoleGroups(licencePlate: string) {
+export async function getProductRoleGroups(licencePlate: string) {
+  if (!LICENCE_PLATE_REGEX.test(licencePlate)) return [];
+
   const projectTeamGroup = await findParentGroup();
   if (!projectTeamGroup?.id) return [];
   if (projectTeamGroup.subGroupCount === 0) return [];
@@ -199,12 +227,23 @@ async function getProductRoleGroups(licencePlate: string) {
     search: licencePlate,
   });
 
-  const productGroup = projectTeamSubGroups.find((group) => group.name?.startsWith(licencePlate));
+  const normalizedPlate = licencePlate.toLowerCase();
+  const productGroup = projectTeamSubGroups.find((group) => {
+    const name = group.name?.toLowerCase();
+    return name === normalizedPlate || name?.startsWith(`${normalizedPlate}-`);
+  });
   if (!productGroup?.id) return [];
   if (productGroup.subGroupCount === 0) return [];
 
   const productSubGroups = await listSubGroups({ parentId: productGroup.id });
   return productSubGroups ?? [];
+}
+
+export async function isValidProductRoleGroup(licencePlate: string, groupId: string): Promise<boolean> {
+  if (!groupId || !LICENCE_PLATE_REGEX.test(licencePlate)) return false;
+
+  const productRoleGroups = await getProductRoleGroups(licencePlate);
+  return productRoleGroups.some((group) => group.id === groupId);
 }
 
 export async function getSubGroupMembersByLicencePlateAndName(
@@ -240,13 +279,25 @@ export async function getSubGroupMembersByLicencePlateAndName(
 }
 
 export async function addUserToGroupByEmail(userPrincipalName: string, userEmail: string, groupId: string) {
-  let userId = await getUserIdByEmail(userEmail);
+  const trimmedUpn = userPrincipalName.trim();
+  if (!isValidUserPrincipalName(trimmedUpn)) {
+    throw new Error('Invalid userPrincipalName');
+  }
+
+  const normalizedEmail = userEmail.trim().toLowerCase();
+  if (!isValidUserPrincipalName(normalizedEmail)) {
+    throw new Error('Invalid userEmail');
+  }
+
+  let userId = await getUserIdByEmail(normalizedEmail);
 
   if (!userId) {
-    await createKeyCloakUser(userPrincipalName);
-    userId = await getUserIdByEmail(userEmail);
+    const createdUser = await createKeyCloakUser(trimmedUpn);
+    if (!createdUser) return;
+
+    userId = createdUser.id ?? (await getUserIdByEmail(createdUser.email));
     if (userId) await addUserToGroup(userId, groupId);
-  } else if (userId) {
+  } else {
     await addUserToGroup(userId, groupId);
   }
 }

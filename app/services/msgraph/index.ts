@@ -45,8 +45,13 @@ const userAttributeString = userAttributes.join(',');
 
 // See https://learn.microsoft.com/en-us/graph/api/user-get?view=graph-rest-1.0&tabs=http
 export async function getUser(idOrUserPrincipalName: string) {
+  const trimmed = idOrUserPrincipalName?.trim();
+  if (!trimmed || trimmed.includes('/') || trimmed.includes('\\') || trimmed.includes('..')) {
+    return null;
+  }
+
   const result = await instance
-    .get<MsUser>(`/users/${idOrUserPrincipalName}`, {
+    .get<MsUser>(`/users/${encodeURIComponent(trimmed)}`, {
       params: {
         $select: userAttributeString,
       },
