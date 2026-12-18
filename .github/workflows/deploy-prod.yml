@@ -37,22 +37,36 @@ jobs:
         namespace: ${{ vars.OPENSHIFT_NAMESPACE }}
 
     - name: Deploy apps with Helm chart
+      env:
+        RELEASE_TAG: ${{ github.event.release.tag_name }}
+        TARGET_NAMESPACE: ${{ vars.OPENSHIFT_NAMESPACE }}
       run: |
-        vtag=${{ github.event.release.tag_name }}
-        make upgrade NAMESPACE=${{ vars.OPENSHIFT_NAMESPACE }} IMAGE_TAG=${vtag//v}
+        vtag="$RELEASE_TAG"
+        make upgrade NAMESPACE="$TARGET_NAMESPACE" IMAGE_TAG="${vtag#v}"
         kubectl rollout status deployment/pltsvc-app
       working-directory: ./helm/main
+
+    - name: Build MS Teams Success Payload
+      id: notify-payload
+      if: success()
+      env:
+        RELEASE_TAG: ${{ github.event.release.tag_name }}
+      run: |
+        payload=$(jq -cn --arg tag "$RELEASE_TAG" '{
+          title: "🚀 Deployment to Prod was successful",
+          body: ("Read the changes: https://github.com/bcgov/platform-services-registry/blob/main/CHANGELOG.md#" + $tag)
+        }')
+        EOF=$(openssl rand -hex 16)
+        echo "payload<<$EOF" >> "$GITHUB_OUTPUT"
+        echo "$payload" >> "$GITHUB_OUTPUT"
+        echo "$EOF" >> "$GITHUB_OUTPUT"
 
     - name: Notify MS Teams on Success
       if: success()
       uses: ./.github/actions/ms-teams-notification
       with:
         webhook-url: ${{ secrets.N8N_MSTEAMS_WEBHOOK_URL }}
-        data: |
-          {
-             "title": "🚀 Deployment to Prod was successful",
-             "body": "Read the changes: https://github.com/bcgov/platform-services-registry/blob/main/CHANGELOG.md#${{ github.event.release.tag_name }}"
-           }
+        data: ${{ steps.notify-payload.outputs.payload }}
 
     - name: Notify MS Teams on Failure
       if: failure()

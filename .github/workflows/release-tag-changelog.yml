@@ -35,14 +35,16 @@ jobs:
 
     - name: Determine Tag Version
       id: new-tag
+      env:
+        INPUT_TAG: ${{ github.event.inputs.tag }}
       run: |
-        if [ -n "${{ github.event.inputs.tag }}" ]; then
-          if ! echo "${{ github.event.inputs.tag }}" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+        if [ -n "$INPUT_TAG" ]; then
+          if ! printf '%s\n' "$INPUT_TAG" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
             echo "Error: provided tag does not follow semantic versioning (major.minor.patch)" >&2
             exit 1
           fi
-          NEXT_VERSION="${{ github.event.inputs.tag }}"
-          NEXT_VERSION=${NEXT_VERSION//v}
+          NEXT_VERSION="$INPUT_TAG"
+          NEXT_VERSION="${NEXT_VERSION//v}"
         else
           LAST_TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "")
           if [ -z "$LAST_TAG" ]; then
@@ -93,7 +95,7 @@ jobs:
           echo "Determined next version: ${NEXT_VERSION}"
         fi
 
-        echo "tag=${NEXT_VERSION}" >> $GITHUB_OUTPUT
+        echo "tag=${NEXT_VERSION}" >> "$GITHUB_OUTPUT"
 
     - name: Setup Tools
       uses: ./.github/actions/setup-tools
@@ -102,12 +104,14 @@ jobs:
       uses: ./.github/actions/setup-npm
 
     - name: Create a tag and update changelog
+      env:
+        NEW_TAG: ${{ steps.new-tag.outputs.tag }}
       run: |
         git config user.name "$GITHUB_ACTOR"
         git config user.email "$GITHUB_ACTOR@users.noreply.github.com"
         git config commit.gpgsign false
 
-        branch=changelog/${{ steps.new-tag.outputs.tag }}
+        branch="changelog/${NEW_TAG}"
 
         # Delete the branch locally if it exists
         if git show-ref --verify --quiet "refs/heads/$branch"; then
@@ -127,41 +131,52 @@ jobs:
 
         # Pass the computed version WITHOUT a leading 'v'.
         # Release-it will prepend 'v' itself, producing 'vX.Y.Z'.
-        ./node_modules/.bin/release-it ${{ steps.new-tag.outputs.tag }} --ci
+        ./node_modules/.bin/release-it "$NEW_TAG" --ci
 
     - name: Set output variables
       id: vars
+      env:
+        NEW_TAG: ${{ steps.new-tag.outputs.tag }}
       run: |
-        pr_title="chore(release): release candidate v${{ steps.new-tag.outputs.tag }}"
-        pr_body=$(git tag -l --format='%(contents)' v${{ steps.new-tag.outputs.tag }})
-        echo "pr_title=$pr_title" >> $GITHUB_OUTPUT
-        echo "base=$GITHUB_REF_NAME" >> $GITHUB_OUTPUT
-        EOF=$(dd if=/dev/urandom bs=15 count=1 status=none | base64)
+        pr_title="chore(release): release candidate v${NEW_TAG}"
+        pr_body=$(git tag -l --format='%(contents)' "v${NEW_TAG}")
+        echo "pr_title=$pr_title" >> "$GITHUB_OUTPUT"
+        echo "base=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+        EOF=$(openssl rand -hex 16)
         echo "pr_body<<$EOF" >> "$GITHUB_OUTPUT"
-        echo "$pr_body" >> $GITHUB_OUTPUT
+        echo "$pr_body" >> "$GITHUB_OUTPUT"
         echo "$EOF" >> "$GITHUB_OUTPUT"
 
     - name: Create Pull Request
       uses: actions/github-script@450193c5abd4cdb17ba9f3ffcfe8f635c4bb6c2a
+      env:
+        NEW_TAG: ${{ steps.new-tag.outputs.tag }}
+        BASE_BRANCH: ${{ steps.vars.outputs.base }}
+        PR_BODY: ${{ steps.vars.outputs.pr_body }}
       with:
         github-token: ${{ secrets.GITHUB_TOKEN }}
         script: |
           const { repo, owner } = context.repo;
+          const newTag = process.env.NEW_TAG;
+          const baseBranch = process.env.BASE_BRANCH;
+          const prBody = process.env.PR_BODY || '';
           const result = await github.rest.pulls.create({
             owner,
             repo,
-            head: `changelog/${{ steps.new-tag.outputs.tag }}`,
-            base: `${{ steps.vars.outputs.base }}`,
-            title: `chore(release): release candidate v${{ steps.new-tag.outputs.tag }}`,
-            body: `### Commits
-          ${{ steps.vars.outputs.pr_body }}
-          ### GitHub Action
-          - [Build and deploy Apps in Test Environment](https://github.com/bcgov/platform-services-registry/actions/workflows/deploy-test.yml)
-          `,
+            head: `changelog/${newTag}`,
+            base: baseBranch,
+            title: `chore(release): release candidate v${newTag}`,
+            body: [
+              '### Commits',
+              prBody,
+              '### GitHub Action',
+              '- [Build and deploy Apps in Test Environment](https://github.com/bcgov/platform-services-registry/actions/workflows/deploy-test.yml)',
+              '',
+            ].join('\n'),
           });
-          github.rest.issues.addLabels({
+          await github.rest.issues.addLabels({
             owner,
             repo,
             issue_number: result.data.number,
-            labels: ['changelog', `v${{ steps.new-tag.outputs.tag }}`]
+            labels: ['changelog', `v${newTag}`],
           });

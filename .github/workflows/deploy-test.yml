@@ -26,7 +26,7 @@ jobs:
     steps:
     - name: Set IMAGE_TAG
       id: set-image-tag
-      run: echo "::set-output name=image_tag::${GITHUB_REF_NAME#v}"
+      run: echo "image_tag=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
 
   build-push-app:
     runs-on: ubuntu-26.04
@@ -155,22 +155,36 @@ jobs:
         namespace: ${{ vars.OPENSHIFT_NAMESPACE }}
 
     - name: Deploy apps with Helm chart
+      env:
+        TARGET_NAMESPACE: ${{ vars.OPENSHIFT_NAMESPACE }}
+        RELEASE_TAG: ${{ env.IMAGE_TAG }}
       run: |
-        vtag=${{ env.IMAGE_TAG }}
-        make upgrade NAMESPACE=${{ vars.OPENSHIFT_NAMESPACE }} IMAGE_TAG=${vtag//v}
+        vtag="$RELEASE_TAG"
+        make upgrade NAMESPACE="$TARGET_NAMESPACE" IMAGE_TAG="${vtag#v}"
         kubectl rollout status deployment/pltsvc-app
       working-directory: ./helm/main
+
+    - name: Build MS Teams Success Payload
+      id: notify-payload
+      if: success()
+      env:
+        RELEASE_TAG: ${{ github.ref_name }}
+      run: |
+        payload=$(jq -cn --arg tag "$RELEASE_TAG" '{
+          title: "🚀 Deployment to Test was successful",
+          body: ("Read the changes here [" + $tag + "](https://github.com/bcgov/platform-services-registry/blob/main/CHANGELOG.md#" + $tag + ")")
+        }')
+        EOF=$(openssl rand -hex 16)
+        echo "payload<<$EOF" >> "$GITHUB_OUTPUT"
+        echo "$payload" >> "$GITHUB_OUTPUT"
+        echo "$EOF" >> "$GITHUB_OUTPUT"
 
     - name: Notify MS Teams on Success
       if: success()
       uses: ./.github/actions/ms-teams-notification
       with:
         webhook-url: ${{ secrets.N8N_MSTEAMS_WEBHOOK_URL }}
-        data: |
-          {
-          "title": "🚀 Deployment to Test was successful",
-          "body": "Read the changes here [${{ github.ref_name }}](https://github.com/bcgov/platform-services-registry/blob/main/CHANGELOG.md#${{ github.ref_name}}"
-          }
+        data: ${{ steps.notify-payload.outputs.payload }}
 
 
     - name: Notify MS Teams on Failure

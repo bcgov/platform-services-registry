@@ -11,15 +11,46 @@ on:
     paths:
     - terraform/keycloak/**
     - .github/workflows/terraform-keycloak.yml
+  workflow_dispatch:
 
 permissions:
   contents: read
-  pull-requests: write
 
 jobs:
-  terraform:
+  validate:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-26.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+    - uses: hmarr/debug-action@f7318c783045ac39ed9bb497e22ce835fdafbfe6
+    - uses: actions/checkout@0c366fd6a839edf440554fa01a7085ccba70ac98
+
+    - name: Setup Tools
+      uses: ./.github/actions/setup-tools
+
+    - name: Terraform Format
+      id: fmt
+      run: terraform fmt -check
+      working-directory: ./terraform/keycloak
+
+    - name: Terraform Init
+      id: init
+      run: terraform init -backend=false
+      working-directory: ./terraform/keycloak
+
+    - name: Terraform Validate
+      id: validate
+      run: terraform validate
+      working-directory: ./terraform/keycloak
+
+  apply:
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
     environment:
       name: tf-keycloak
     steps:
@@ -41,16 +72,6 @@ jobs:
       run: terraform fmt -check
       working-directory: ./terraform/keycloak
 
-    - name: Terraform Variables
-      run: |
-        cat >"ci.auto.tfvars" <<EOF
-        dev_client_secret = "${{ secrets.DEV_CLIENT_SECRET }}"
-        test_client_secret = "${{ secrets.TEST_CLIENT_SECRET }}"
-        prod_client_secret = "${{ secrets.PROD_CLIENT_SECRET }}"
-        EOF
-
-      working-directory: ./terraform/keycloak
-
     - name: Terraform Init
       id: init
       run: terraform init -upgrade
@@ -58,47 +79,23 @@ jobs:
 
     - name: Terraform Plan
       id: plan
-      if: github.event_name == 'pull_request'
+      env:
+        TF_VAR_dev_client_secret: ${{ secrets.DEV_CLIENT_SECRET }}
+        TF_VAR_test_client_secret: ${{ secrets.TEST_CLIENT_SECRET }}
+        TF_VAR_prod_client_secret: ${{ secrets.PROD_CLIENT_SECRET }}
       run: |
-        PLAN_OUTPUT=$(terraform plan -no-color)
+        PLAN_OUTPUT=$(terraform plan -no-color -out=tfplan)
         echo "${PLAN_OUTPUT}"
-        echo "PLAN<<EOF" >> $GITHUB_ENV
-        echo "${PLAN_OUTPUT}" >> $GITHUB_ENV
-        echo "EOF" >> $GITHUB_ENV
+        EOF=$(openssl rand -hex 16)
+        echo "PLAN<<$EOF" >> "$GITHUB_ENV"
+        echo "${PLAN_OUTPUT}" >> "$GITHUB_ENV"
+        echo "$EOF" >> "$GITHUB_ENV"
       working-directory: ./terraform/keycloak
-      continue-on-error: true
-
-    - name: Create Comment
-      uses: actions/github-script@450193c5abd4cdb17ba9f3ffcfe8f635c4bb6c2a
-      if: github.event_name == 'pull_request'
-      with:
-        github-token: ${{ secrets.GITHUB_TOKEN }}
-        script: |
-          const planDetail = process.env.PLAN || "No plan output available.";
-
-          const output = `#### Terraform Format and Style 🖌\`${{ steps.fmt.outcome }}\`
-          #### Terraform Initialization ⚙️\`${{ steps.init.outcome }}\`
-          #### Terraform Plan 📖\`${{ steps.plan.outcome }}\`
-          <details><summary>Show Plan</summary>
-
-          \`\`\`\n${planDetail}\n\`\`\`
-
-          </details>
-
-          *Pusher: @${{ github.actor }}, Action: \`${{ github.event_name }}\`*`;
-
-          github.rest.issues.createComment({
-            issue_number: context.issue.number,
-            owner: context.repo.owner,
-            repo: context.repo.repo,
-            body: output
-          });
-
-    - name: Terraform Plan Status
-      if: steps.plan.outcome == 'failure'
-      run: exit 1
 
     - name: Terraform Apply
-      if: github.event_name == 'push'
-      run: terraform apply -auto-approve
+      env:
+        TF_VAR_dev_client_secret: ${{ secrets.DEV_CLIENT_SECRET }}
+        TF_VAR_test_client_secret: ${{ secrets.TEST_CLIENT_SECRET }}
+        TF_VAR_prod_client_secret: ${{ secrets.PROD_CLIENT_SECRET }}
+      run: terraform apply -auto-approve tfplan
       working-directory: ./terraform/keycloak

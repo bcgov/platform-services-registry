@@ -40,8 +40,16 @@ jobs:
         namespace: ${{ vars.OPENSHIFT_NAMESPACE }}
 
     - name: Deploy apps with Helm chart
+      env:
+        IMAGE_TAG: ${{ inputs.imageTag }}
+        TARGET_NAMESPACE: ${{ vars.OPENSHIFT_NAMESPACE }}
       run: |
+        tag_pattern='^[0-9a-f]{40}$|^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
+        if [[ ! "$IMAGE_TAG" =~ $tag_pattern ]]; then
+          echo "Error: invalid imageTag format" >&2
+          exit 1
+        fi
         make upgrade \
-        NAMESPACE=${{ vars.OPENSHIFT_NAMESPACE }} \
-        IMAGE_TAG=${{ inputs.imageTag }}
+          NAMESPACE="$TARGET_NAMESPACE" \
+          IMAGE_TAG="$IMAGE_TAG"
       working-directory: ./helm/main
