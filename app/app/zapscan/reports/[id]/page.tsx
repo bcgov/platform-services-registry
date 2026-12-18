@@ -1,7 +1,7 @@
 import { getServerSession } from 'next-auth/next';
 import { authOptions } from '@/core/auth-options';
 import { models } from '@/services/db';
-import './styles.css';
+import { sanitizeZapReportHtml } from './sanitize';
 
 export default async function Page({ params: paramsProm }: { params: Promise<{ id: string }> }) {
   const params = await paramsProm;
@@ -19,5 +19,7 @@ export default async function Page({ params: paramsProm }: { params: Promise<{ i
     session,
   );
 
-  return <div className="zap-report" dangerouslySetInnerHTML={{ __html: result?.html || '' }}></div>;
+  const sanitizedHtml = sanitizeZapReportHtml(result?.html || '');
+
+  return <iframe title="ZAP Scan Report" sandbox="" srcDoc={sanitizedHtml} className="w-full h-screen border-0" />;
 }
