@@ -168,6 +168,11 @@ def _install_runtime_stubs(monkeypatch: pytest.MonkeyPatch):
     azure_identity.CertificateCredential = MagicMock()
     azure_identity.ClientSecretCredential = MagicMock()
 
+    jinja2_mod = types.ModuleType("jinja2")
+    jinja2_mod.Environment = MagicMock()
+    jinja2_mod.FileSystemLoader = MagicMock()
+    jinja2_mod.select_autoescape = MagicMock()
+
     stubs = {
         "airflow": airflow_mod,
         "airflow.operators": airflow_ops,
@@ -190,16 +195,21 @@ def _install_runtime_stubs(monkeypatch: pytest.MonkeyPatch):
         "mailchimp_marketing.api_client": mailchimp_api,
         "azure": azure_mod,
         "azure.identity": azure_identity,
+        "jinja2": jinja2_mod,
     }
     for name, module in stubs.items():
         monkeypatch.setitem(sys.modules, name, module)
+
+    for helper_file in DAGS_DIR.glob("_*.py"):
+        monkeypatch.delitem(sys.modules, helper_file.stem, raising=False)
 
     return captured_operators
 
 
 def _load_module_fresh(module_name: str, file_path: Path):
     spec = importlib.util.spec_from_file_location(module_name, file_path)
-    assert spec is not None and spec.loader is not None
+    assert spec is not None
+    assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -310,30 +320,117 @@ def test_all_dags_parse_without_secret_env_vars_and_serialize_no_secrets(monkeyp
                 sig.bind(**kwargs["op_kwargs"])
 
 
-@pytest.mark.parametrize("dag_name", ["sonarscan_dev.py", "sonarscan_test.py", "sonarscan_prod.py"])
-def test_sonarscan_dags_use_secret_key_ref_for_pod_env_vars(monkeypatch: pytest.MonkeyPatch, dag_name: str):
+@pytest.mark.parametrize(
+    ("dag_name", "expected_env", "expected_schedule"),
+    [
+        ("sonarscan_dev.py", "dev", "0 3 * * *"),
+        ("sonarscan_test.py", "test", "0 6 * * *"),
+        ("sonarscan_prod.py", "prod", "0 9 * * *"),
+    ],
+)
+def test_sonarscan_dags_use_secret_key_ref_for_pod_env_vars(
+    monkeypatch: pytest.MonkeyPatch, dag_name: str, expected_env: str, expected_schedule: str
+):
     captured = _install_runtime_stubs(monkeypatch)
     for var in ("GH_TOKEN", "SONARQUBE_URL", "SONARQUBE_TOKEN", "SONARQUBE_USER", "SONARQUBE_PASS"):
         monkeypatch.delenv(var, raising=False)
 
-    _load_module_fresh(f"test_{dag_name.removesuffix('.py')}", DAGS_DIR / dag_name)
+    dag_path = DAGS_DIR / dag_name
+    source = dag_path.read_text(encoding="utf-8")
+    assert "airflow" in source.lower()
+    assert "DAG" in source
+
+    module = _load_module_fresh(f"test_{dag_name.removesuffix('.py')}", dag_path)
+    assert module.dag.dag_id == f"sonarscan_{expected_env}"
+    assert module.dag.kwargs["schedule"] == expected_schedule
 
     k8s_ops = [op for op in captured if op["operator"] == "DummyKubernetesPodOperator"]
     assert len(k8s_ops) == 5
 
     expected_secret_keys = {"GH_TOKEN", "SONARQUBE_URL", "SONARQUBE_TOKEN", "SONARQUBE_USER", "SONARQUBE_PASS"}
-    for op in k8s_ops:
+    for idx, op in enumerate(k8s_ops, start=1):
         env_vars = op["kwargs"]["env_vars"]
         assert isinstance(env_vars, list)
         by_name = {env.name: env for env in env_vars}
-        assert "PROJECTS" in by_name
-        assert "CONTEXT" in by_name
+        assert (
+            by_name["PROJECTS"].value
+            == f"{{{{ti.xcom_pull(task_ids='fetch-sonarscan-projects-{expected_env}', key='{idx}')}}}}"
+        )
+        assert by_name["CONTEXT"].value == f"pltsvc-{expected_env}"
         for secret_key in expected_secret_keys:
             env_var = by_name[secret_key]
             assert not hasattr(env_var, "value")
             secret_ref = env_var.value_from.secret_key_ref
             assert secret_ref.name == "airflow-variables"
             assert secret_ref.key == secret_key
+
+
+@pytest.mark.parametrize(
+    ("dag_name", "expected"),
+    [
+        (
+            "request_review_reminder_dev.py",
+            {
+                "env": "dev",
+                "schedule": "0 0 * * *",
+                "app_url": "https://dev-pltsvc.apps.silver.devops.gov.bc.ca",
+                "kc_auth_url": "https://dev.loginproxy.gov.bc.ca/auth",
+                "ches_api_url": "http://pltsvc-ches-mock.101ed4-dev.svc.cluster.local:3025",
+            },
+        ),
+        (
+            "request_review_reminder_test.py",
+            {
+                "env": "test",
+                "schedule": "10 0 * * *",
+                "app_url": "https://test-pltsvc.apps.silver.devops.gov.bc.ca",
+                "kc_auth_url": "https://test.loginproxy.gov.bc.ca/auth",
+                "ches_api_url": "https://ches-dev.api.gov.bc.ca/api/v1",
+            },
+        ),
+        (
+            "request_review_reminder_prod.py",
+            {
+                "env": "prod",
+                "schedule": "20 0 * * *",
+                "app_url": "https://registry.developer.gov.bc.ca",
+                "kc_auth_url": "https://loginproxy.gov.bc.ca/auth",
+                "ches_api_url": "https://ches.api.gov.bc.ca/api/v1",
+            },
+        ),
+    ],
+)
+def test_request_review_reminder_dags_are_discoverable_and_preserve_config(
+    monkeypatch: pytest.MonkeyPatch,
+    dag_name: str,
+    expected: dict[str, str],
+):
+    captured = _install_runtime_stubs(monkeypatch)
+    dag_path = DAGS_DIR / dag_name
+    source = dag_path.read_text(encoding="utf-8")
+    assert "airflow" in source.lower()
+    assert "DAG" in source
+
+    expected_env = expected["env"]
+    module = _load_module_fresh(f"test_{dag_name.removesuffix('.py')}", dag_path)
+    assert module.dag.dag_id == f"request_review_reminder_{expected_env}"
+    assert module.dag.kwargs["schedule"] == expected["schedule"]
+    assert len(captured) == 1
+
+    env_prefix = expected_env.upper()
+    assert captured[0]["kwargs"]["op_kwargs"] == {
+        "app_url": expected["app_url"],
+        "mongo_conn_id": f"pltsvc-{expected_env}",
+        "kc_auth_url": expected["kc_auth_url"],
+        "kc_realm": "platform-services",
+        "kc_client_id_env": f"{env_prefix}_KEYCLOAK_ADMIN_CLIENT_ID",
+        "kc_client_secret_env": f"{env_prefix}_KEYCLOAK_ADMIN_CLIENT_SECRET",  # pragma: allowlist secret
+        "ches_api_url": expected["ches_api_url"],
+        "ches_auth_url": expected["kc_auth_url"],
+        "ches_realm": "comsvcauth",
+        "ches_client_id_env": f"{env_prefix}_CHES_SA_ID",
+        "ches_client_secret_env": f"{env_prefix}_CHES_SA_SECRET",  # pragma: allowlist secret
+    }
 
 
 def test_mailchimp_callable_reads_env_at_execution_time(monkeypatch: pytest.MonkeyPatch):

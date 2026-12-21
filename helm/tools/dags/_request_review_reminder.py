@@ -4,9 +4,12 @@ from requests.exceptions import RequestException
 from datetime import date, datetime, timedelta, timezone
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from typing import Optional, Set
+from airflow import DAG
+from airflow.operators.python import PythonOperator
 from _projects import get_mongo_db
 from _keycloak import Keycloak
 from _ches import Ches
+from _task_failure_callback import send_alert
 
 
 def get_holiday_dates(province: str) -> set:
@@ -143,3 +146,41 @@ def send_request_review_reminders_from_env(
         ches_client_id=os.getenv(ches_client_id_env),
         ches_client_secret=os.getenv(ches_client_secret_env),
     )
+
+
+def build_request_review_reminder_dag(
+    env: str,
+    schedule: str,
+    app_url: str,
+    kc_auth_url: str,
+    ches_api_url: str,
+) -> DAG:
+    env_prefix = env.upper()
+    with DAG(
+        dag_id=f"request_review_reminder_{env}",
+        description="A DAG to send reminders for review of private cloud requests",
+        schedule=schedule,
+        start_date=datetime.now() - timedelta(weeks=1),
+        is_paused_upon_creation=True,
+        catchup=False,
+    ) as dag:
+        PythonOperator(
+            task_id="request-review-reminder",
+            python_callable=send_request_review_reminders_from_env,
+            op_kwargs={
+                "app_url": app_url,
+                "mongo_conn_id": f"pltsvc-{env}",
+                "kc_auth_url": kc_auth_url,
+                "kc_realm": "platform-services",
+                "kc_client_id_env": f"{env_prefix}_KEYCLOAK_ADMIN_CLIENT_ID",
+                "kc_client_secret_env": f"{env_prefix}_KEYCLOAK_ADMIN_CLIENT_SECRET",  # pragma: allowlist secret
+                "ches_api_url": ches_api_url,
+                "ches_auth_url": kc_auth_url,
+                "ches_realm": "comsvcauth",
+                "ches_client_id_env": f"{env_prefix}_CHES_SA_ID",
+                "ches_client_secret_env": f"{env_prefix}_CHES_SA_SECRET",  # pragma: allowlist secret
+            },
+            on_failure_callback=lambda context: send_alert(context, context["dag"].dag_id),
+        )
+
+    return dag
