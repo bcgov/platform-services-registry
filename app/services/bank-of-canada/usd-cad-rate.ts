@@ -102,7 +102,10 @@ export async function fetchUsdCadExchangeRateForMonth(
 ): Promise<UsdCadExchangeRate> {
   const key = monthKey(year, month);
   const cached = monthCache.get(key);
-  if (cached && Date.now() - cached.fetchedAt < CACHE_TTL_MS) {
+  // A value cached while the month was open may predate its last observation; never reuse it after close.
+  const closedAt = Date.UTC(year, month, 1);
+  const cachedAfterClose = now.getTime() < closedAt || (cached?.fetchedAt ?? 0) >= closedAt;
+  if (cached && Date.now() - cached.fetchedAt < CACHE_TTL_MS && cachedAfterClose) {
     return cached.value;
   }
 

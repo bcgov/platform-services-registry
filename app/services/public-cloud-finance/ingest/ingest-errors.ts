@@ -11,6 +11,21 @@ export class IngestAlreadyRunningError extends Error {
   }
 }
 
+/** Thrown when an empty line set would wipe existing actuals for a provider/month. */
+export class EmptyReplaceRefusedError extends Error {
+  constructor(provider: string, year: number, month: number, existingRows: number) {
+    super(
+      `Refusing to replace ${existingRows} active ${provider} line(s) for ${year}-${month} with an empty set. ` +
+        'Pass allowEmptyReplace to override.',
+    );
+    this.name = 'EmptyReplaceRefusedError';
+  }
+}
+
+export function isEmptyReplaceRefusedError(error: unknown) {
+  return error instanceof EmptyReplaceRefusedError;
+}
+
 export function ingestFailureMessage(error: unknown) {
   return error instanceof Error ? error.message : 'Ingest failed';
 }

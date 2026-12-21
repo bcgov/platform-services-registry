@@ -29,6 +29,7 @@ import {
   collectKnownAccountIds,
   inventDemoBillingLinks,
   normalizeBillingAccountLinks,
+  resolveBillingAccountIdentifiers,
 } from '@/services/public-cloud-finance/billing-account-links';
 
 describe('finance measure utils', () => {
@@ -229,14 +230,52 @@ describe('billing account links', () => {
     expect(collisions).toEqual(['AZURE:aaaa-bbbb']);
   });
 
-  it('collects known account IDs regardless of provider', () => {
-    const ids = collectKnownAccountIds([
+  it('collects account IDs known on another ingested provider', () => {
+    const ids = collectKnownAccountIds(
+      [
+        {
+          provider: Provider.AWS_LZA,
+          billingAccountLinks: [{ provider: Provider.AWS_LZA, accountIdentifier: '111122223333' }],
+        },
+      ],
+      Provider.AZURE,
+    );
+    expect(ids.has('111122223333')).toBe(true);
+  });
+
+  it('does not treat the ingesting provider or classic AWS links as known elsewhere', () => {
+    const products = [
       {
         provider: Provider.AWS_LZA,
         billingAccountLinks: [{ provider: Provider.AWS_LZA, accountIdentifier: '111122223333' }],
       },
+      {
+        provider: Provider.AWS,
+        billingAccountLinks: [{ provider: Provider.AWS, accountIdentifier: '444455556666' }],
+      },
+    ];
+    const ids = collectKnownAccountIds(products, Provider.AWS_LZA);
+    expect(ids.has('111122223333')).toBe(false);
+    expect(ids.has('444455556666')).toBe(false);
+  });
+
+  it('keeps provisioned accounts after an admin adds a billing link', () => {
+    const links = resolveBillingAccountIdentifiers({
+      provider: Provider.AWS_LZA,
+      billingAccountLinks: [
+        { provider: Provider.AWS_LZA, accountIdentifier: '111122223333' },
+        { provider: Provider.AWS_LZA, accountIdentifier: '999988887777' },
+      ],
+      awsAccounts: [
+        { name: 'dev', accountId: '111122223333', environment: 'development' },
+        { name: 'test', accountId: '222233334444', environment: 'test' },
+      ],
+    });
+    expect(links.map((link) => link.accountIdentifier).sort()).toEqual([
+      '111122223333',
+      '222233334444',
+      '999988887777',
     ]);
-    expect(ids.has('111122223333')).toBe(true);
   });
 });
 
@@ -382,11 +421,24 @@ describe('complete rollup months and like-for-like totals', () => {
     expect(result.variance).not.toBeNull();
   });
 
-  it('uses YTD through today during the fiscal year, matching full-FY until March is complete', () => {
+  it('uses YTD through today for ytd', () => {
     const midYear = new Date('2026-08-15T12:00:00Z');
     const ytd = financePeriodMonths('ytd', midYear);
     expect(ytd[0]).toEqual({ year: 2026, month: 4 });
     expect(ytd[ytd.length - 1]).toEqual({ year: 2026, month: 8 });
-    expect(financePeriodMonths('full-fy', midYear)).toEqual(ytd);
+  });
+
+  it('returns all twelve months of the current fiscal year for full-fy', () => {
+    const midYear = new Date('2026-08-15T12:00:00Z');
+    const full = financePeriodMonths('full-fy', midYear);
+    expect(full).toHaveLength(12);
+    expect(full[0]).toEqual({ year: 2026, month: 4 });
+    expect(full[11]).toEqual({ year: 2027, month: 3 });
+  });
+
+  it('differs from ytd right after a fiscal year rolls over', () => {
+    const april = new Date('2027-04-10T12:00:00Z');
+    expect(financePeriodMonths('ytd', april)).toEqual([{ year: 2027, month: 4 }]);
+    expect(financePeriodMonths('full-fy', april)).toHaveLength(12);
   });
 });

@@ -1,5 +1,7 @@
 import {
   aggregateMonthlyActualsFromProducts,
+  providersWithoutActuals,
+  varianceForecastTotalsFromProducts,
   applyAmountToFutureMonths,
   buildFiscalForecastMonths,
   buildRollingFiscalForecastMonths,
@@ -20,6 +22,7 @@ import {
   isForecastHorizonComplete,
   isPartialFiscalYearChunk,
   isRequiredForecastMonth,
+  isSubmittedForecastHorizonComplete,
   mergeMonthlyValuesOntoFiscalHorizon,
   preserveLockedPastMonthlyValues,
   shortMonthRangeLabel,
@@ -370,6 +373,19 @@ describe('aggregateMonthlyActualsFromProducts', () => {
     { year: 2026, month: 5 },
   ];
 
+  it('leaves classic AWS products out instead of blanking every estate month', () => {
+    expect(
+      aggregateMonthlyActualsFromProducts(
+        [
+          { provider: 'AWS_LZA', monthlyActuals: [10, 10], billingStartedAt: '2026-04-01T00:00:00.000Z' },
+          { provider: 'AZURE', monthlyActuals: [3, 4], billingStartedAt: '2026-04-01T00:00:00.000Z' },
+          { provider: 'AWS', monthlyActuals: [null, null], billingStartedAt: '2023-01-01T00:00:00.000Z' },
+        ],
+        months,
+      ),
+    ).toEqual([13, 14]);
+  });
+
   it('returns null when an in-scope product is missing a rollup', () => {
     expect(
       aggregateMonthlyActualsFromProducts(
@@ -392,5 +408,39 @@ describe('aggregateMonthlyActualsFromProducts', () => {
         months,
       ),
     ).toEqual([10, 15]);
+  });
+});
+
+describe('varianceForecastTotalsFromProducts', () => {
+  it('only sums forecasts for providers that can have actuals', () => {
+    const now = new Date();
+    const slot = { year: now.getFullYear(), month: now.getMonth() + 1, currency: 'CAD' as const };
+    const totals = varianceForecastTotalsFromProducts([
+      { provider: 'AWS_LZA', hasForecast: true, monthlyTotals: [{ ...slot, amount: 100 }] },
+      { provider: 'AWS', hasForecast: true, monthlyTotals: [{ ...slot, amount: 900 }] },
+    ]);
+    const current = totals.find((value) => value.year === slot.year && value.month === slot.month);
+    expect(current?.amount).toBe(100);
+  });
+
+  it('lists providers without actuals', () => {
+    expect(providersWithoutActuals(['AZURE', 'AWS', 'AWS_LZA'])).toEqual(['AWS']);
+  });
+});
+
+describe('isSubmittedForecastHorizonComplete', () => {
+  it('accepts a forecast built on the previous day across a month boundary', () => {
+    // Browser built the grid on May 31; the server already sees June 1.
+    const values = buildRollingFiscalForecastMonths(1000, 'CAD', new Date(2026, 4, 31, 20));
+    const serverNow = new Date(2026, 5, 1, 3);
+    expect(isForecastHorizonComplete(values, FISCAL_FORECAST_HORIZON_MONTHS, serverNow)).toBe(false);
+    expect(isSubmittedForecastHorizonComplete(values, serverNow)).toBe(true);
+  });
+
+  it('rejects a forecast with an empty required month', () => {
+    const june2026 = new Date(2026, 5, 15);
+    const values = buildRollingFiscalForecastMonths(1000, 'CAD', june2026);
+    values[values.findIndex((v) => v.year === 2027 && v.month === 1)].amount = 0;
+    expect(isSubmittedForecastHorizonComplete(values, june2026)).toBe(false);
   });
 });

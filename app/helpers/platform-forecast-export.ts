@@ -4,6 +4,7 @@ import {
   aggregateMonthlyActualsFromProducts,
   aggregateMonthlyTotalsFromProducts,
   formatForecastProviderList,
+  providersWithoutActuals,
   getFiscalYearChunks,
   getProviderSpendLabel,
   shortMonthLabel,
@@ -39,6 +40,10 @@ type ForecastExportSheet = {
   forecastCount: number;
   monthlyTotals: MonthlyValue[];
   monthlyActuals: Array<number | null>;
+  /** Like-for-like forecast for variance (excludes providers without actuals). */
+  varianceTotals: MonthlyValue[];
+  /** Providers on this sheet whose spend is not in the actuals (classic AWS). */
+  providersWithoutActuals: string[];
   hasActuals: boolean;
   products: PlatformForecastProduct[];
 };
@@ -75,6 +80,8 @@ function buildExportSheets(summary: PlatformForecastSummary): ForecastExportShee
       forecastCount: group.forecastCount,
       monthlyTotals: group.monthlyTotals as MonthlyValue[],
       monthlyActuals: group.monthlyActuals,
+      varianceTotals: group.varianceMonthlyTotals as MonthlyValue[],
+      providersWithoutActuals: group.providersWithoutActuals,
       hasActuals: group.hasActuals,
       products: forecastProducts,
     });
@@ -97,6 +104,8 @@ function buildExportSheets(summary: PlatformForecastSummary): ForecastExportShee
         forecastCount,
         monthlyTotals,
         monthlyActuals,
+        varianceTotals: monthlyTotals,
+        providersWithoutActuals: providersWithoutActuals([provider]),
         hasActuals: monthlyActuals.some((amount) => amount != null),
         products,
       });
@@ -317,20 +326,20 @@ function addDetailSheet(workbook: ExcelJS.Workbook, exportSheet: ForecastExportS
 
     if (exportSheet.hasActuals) {
       const actualAmounts = fyChunk.months.map((_, i) => exportSheet.monthlyActuals[fyChunk.startIndex + i]);
-      const likeForLike = elapsedLikeForLikeTotals(
-        fyChunk.months,
-        actualAmounts,
-        fyChunk.months.map((month) => month.amount),
+      const varianceForecasts = fyChunk.months.map(
+        (_, i) => exportSheet.varianceTotals[fyChunk.startIndex + i]?.amount ?? 0,
       );
+      const likeForLike = elapsedLikeForLikeTotals(fyChunk.months, actualAmounts, varianceForecasts);
+      const excluded = exportSheet.providersWithoutActuals;
       const actualTotal = sheet.addRow([
-        'Actual total',
+        excluded.length > 0 ? `Actual total (excl. ${providerLabel(excluded)})` : 'Actual total',
         ...actualAmounts.map((amount) => amount ?? ''),
         likeForLike.actual ?? '',
       ]);
       styleTotalRow(actualTotal, fyColCount);
 
       const varianceAmounts = fyChunk.months.map(
-        (month, i) => calculateVariance(actualAmounts[i], month.amount)?.amount ?? '',
+        (_, i) => calculateVariance(actualAmounts[i], varianceForecasts[i])?.amount ?? '',
       );
       const varianceTotal = sheet.addRow(['Variance total', ...varianceAmounts, likeForLike.variance?.amount ?? '']);
       styleTotalRow(varianceTotal, fyColCount);

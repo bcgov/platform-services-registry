@@ -1,5 +1,5 @@
 import { Provider, SpendFlagRuleId } from '@/prisma/client';
-import { planSpendFlagReconcile, shouldEvaluateSpendFlags } from './evaluate-flags';
+import { collectNewServiceLineFlags, planSpendFlagReconcile, shouldEvaluateSpendFlags } from './evaluate-flags';
 
 const base = {
   licencePlate: 'abc123',
@@ -102,5 +102,27 @@ describe('shouldEvaluateSpendFlags', () => {
     const now = new Date('2026-08-15T12:00:00');
     expect(shouldEvaluateSpendFlags({ year: 2026, month: 8 }, now)).toBe(false);
     expect(shouldEvaluateSpendFlags({ year: 2026, month: 7 }, now)).toBe(true);
+  });
+});
+
+describe('collectNewServiceLineFlags', () => {
+  const period = { year: 2026, month: 5 };
+  const lines = [
+    { licencePlate: 'abc123', provider: Provider.AWS_LZA, serviceLine: 'Amazon EC2', amountCad: 500 },
+    { licencePlate: 'abc123', provider: Provider.AWS_LZA, serviceLine: 'Amazon S3', amountCad: 300 },
+  ];
+
+  it('does not flag every line in a product first billed month', () => {
+    expect(collectNewServiceLineFlags(period, lines, new Set(), new Set())).toEqual([]);
+  });
+
+  it('flags only lines unseen in earlier billed months', () => {
+    const flags = collectNewServiceLineFlags(
+      period,
+      lines,
+      new Set(['abc123:AWS_LZA:Amazon EC2']),
+      new Set(['abc123:AWS_LZA']),
+    );
+    expect(flags.map((flag) => flag.serviceLine)).toEqual(['Amazon S3']);
   });
 });

@@ -40,7 +40,38 @@ describe('shouldReuseStoredUsdCadRate', () => {
     ).toBe(false);
   });
 
-  it('reuses a late-month Bank of Canada rate after the month closes', () => {
+  it('reuses a late-month Bank of Canada rate fetched after the month closed', () => {
+    expect(
+      shouldReuseStoredUsdCadRate(
+        {
+          source: 'Bank of Canada',
+          rateDate: new Date('2026-07-31T00:00:00.000Z'),
+          updatedAt: new Date('2026-08-01T06:15:00.000Z'),
+        },
+        2026,
+        7,
+        now,
+      ),
+    ).toBe(true);
+  });
+
+  it('refetches once after close when the stored rate was captured while the month was open', () => {
+    // 2026-11-30 06:15 UTC run stores the Nov 27 observation; Nov 30 has not been published yet.
+    expect(
+      shouldReuseStoredUsdCadRate(
+        {
+          source: 'Bank of Canada',
+          rateDate: new Date('2026-11-27T00:00:00.000Z'),
+          updatedAt: new Date('2026-11-30T06:15:00.000Z'),
+        },
+        2026,
+        11,
+        new Date('2026-12-01T06:15:00.000Z'),
+      ),
+    ).toBe(false);
+  });
+
+  it('refetches when the stored row has no update time', () => {
     expect(
       shouldReuseStoredUsdCadRate(
         { source: 'Bank of Canada', rateDate: new Date('2026-07-31T00:00:00.000Z') },
@@ -48,7 +79,7 @@ describe('shouldReuseStoredUsdCadRate', () => {
         7,
         now,
       ),
-    ).toBe(true);
+    ).toBe(false);
   });
 });
 
