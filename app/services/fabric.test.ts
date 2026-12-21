@@ -55,7 +55,8 @@ const reportLookups = () => mockAdapter.mock.calls.filter(([config]) => config.m
 describe('generateReportEmbedToken', () => {
   beforeEach(() => {
     mockAdapter.mockReset();
-    mockGetClientCredentialsToken.mockClear();
+    mockGetClientCredentialsToken.mockReset();
+    mockGetClientCredentialsToken.mockResolvedValue('access-token');
   });
 
   it('shares one access token request and report lookup across concurrent calls', async () => {
@@ -98,7 +99,8 @@ describe('generateReportEmbedToken', () => {
 describe('validateFabricReportAccess', () => {
   beforeEach(() => {
     mockAdapter.mockReset();
-    mockGetClientCredentialsToken.mockClear();
+    mockGetClientCredentialsToken.mockReset();
+    mockGetClientCredentialsToken.mockResolvedValue('access-token');
   });
 
   it('requests a fresh access token and looks up every report, ignoring the caches', async () => {
@@ -114,6 +116,48 @@ describe('validateFabricReportAccess', () => {
       '/groups/workspace-id/reports/report-a',
       '/groups/workspace-id/reports/report-a',
       '/groups/workspace-id/reports/report-b',
+    ]);
+  });
+
+  it('does not invalidate the shared cached token used by generateReportEmbedToken', async () => {
+    mockAdapter.mockImplementation(powerBiResponses);
+    mockGetClientCredentialsToken.mockResolvedValueOnce('cached-live-token').mockResolvedValueOnce('fresh-check-token');
+    const { generateReportEmbedToken, validateFabricReportAccess } = loadFabric();
+
+    await generateReportEmbedToken('workspace-id', 'report-a');
+    await expect(validateFabricReportAccess(['report-check-1', 'report-check-2'])).resolves.toBe(true);
+    await generateReportEmbedToken('workspace-id', 'report-b');
+
+    expect(mockGetClientCredentialsToken).toHaveBeenCalledTimes(2);
+    const authHeaders = mockAdapter.mock.calls.map(([config]) => config.headers.Authorization);
+    expect(authHeaders).toEqual([
+      'Bearer cached-live-token',
+      'Bearer cached-live-token',
+      'Bearer fresh-check-token',
+      'Bearer fresh-check-token',
+      'Bearer cached-live-token',
+      'Bearer cached-live-token',
+    ]);
+  });
+
+  it('preserves the shared cached token when validateFabricReportAccess fails', async () => {
+    mockAdapter.mockImplementation(powerBiResponses);
+    mockGetClientCredentialsToken
+      .mockResolvedValueOnce('cached-live-token')
+      .mockRejectedValueOnce(new Error('transient entra outage'));
+    const { generateReportEmbedToken, validateFabricReportAccess } = loadFabric();
+
+    await generateReportEmbedToken('workspace-id', 'report-a');
+    await expect(validateFabricReportAccess(['report-check-1'])).rejects.toThrow('Fabric access token request failed');
+    await generateReportEmbedToken('workspace-id', 'report-b');
+
+    expect(mockGetClientCredentialsToken).toHaveBeenCalledTimes(2);
+    const authHeaders = mockAdapter.mock.calls.map(([config]) => config.headers.Authorization);
+    expect(authHeaders).toEqual([
+      'Bearer cached-live-token',
+      'Bearer cached-live-token',
+      'Bearer cached-live-token',
+      'Bearer cached-live-token',
     ]);
   });
 
