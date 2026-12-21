@@ -16,7 +16,7 @@ export function DeleteIncompleteUsersModalContent({ closeModal }: Readonly<{ clo
     mutate: runCleanup,
   } = useMutation({
     mutationFn: () => deleteIncompleteUsers(),
-    onSuccess: async () => {
+    onSettled: async () => {
       await queryClient.invalidateQueries({ queryKey: ['users'] });
     },
   });
@@ -46,8 +46,8 @@ export function DeleteIncompleteUsersModalContent({ closeModal }: Readonly<{ clo
       {!data ? (
         <>
           <Text size="sm">
-            This action will delete user records that are missing an IDIR GUID. Any incomplete user record that cannot
-            be deleted due to existing references will be archived instead.
+            This action applies to all pages, regardless of filters. It will delete unarchived users without an IDIR
+            GUID. Users with existing references that prevent deletion will be archived instead.
           </Text>
           {isError && (
             <Alert color="red" mt="md" title="Cleanup failed">
@@ -91,6 +91,7 @@ export const openDeleteModal = createModal<{}, {}>({
   settings: {
     size: 'xlg',
     title: 'Delete Users without IDIR GUID',
+    withCloseButton: false,
     closeOnEscape: false,
     closeOnClickOutside: false,
   },

@@ -96,7 +96,7 @@ describe('DeleteIncompleteUsersModalContent', () => {
   it('displays an error alert if the cleanup mutation fails', async () => {
     mockedDeleteIncompleteUsers.mockRejectedValue(new Error('Request failed'));
 
-    const { closeModal } = renderModal();
+    const { closeModal, invalidateQueriesSpy } = renderModal();
 
     fireEvent.click(screen.getByRole('button', { name: 'Delete Incomplete Users' }));
 
@@ -105,6 +105,7 @@ describe('DeleteIncompleteUsersModalContent', () => {
     });
 
     expect(screen.getByText('Request failed')).toBeInTheDocument();
+    expect(invalidateQueriesSpy).toHaveBeenCalledWith({ queryKey: ['users'] });
     expect(closeModal).not.toHaveBeenCalled();
   });
 });
