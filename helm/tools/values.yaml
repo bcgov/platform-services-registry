@@ -28,6 +28,15 @@ fullnameOverride: secdash
 
 dags:
   sha:
+  # Built and published by .github/workflows/build-push-tools.yml (build-push-rsync)
+  # See https://github.com/bcgov/platform-services-registry/pkgs/container/pltsvc-tools-rsync
+  # Update tag (or set an immutable sha256 digest) to a published build before deploying.
+  rsyncImage:
+    registry: ghcr.io
+    repository: bcgov/pltsvc-tools-rsync
+    tag: "0.1.0"
+    digest: ""
+    pullPolicy: IfNotPresent
   # The following configurations will be populated dynamically by the Makefile
   # based on the DAG filenames in the dag directory.
   volumeMounts: []
@@ -36,6 +45,7 @@ dags:
 airflow:
   enabled: true
   route:
+    enabled: true
     host:
 
   fullnameOverride: airflow
@@ -90,6 +100,7 @@ airflow:
     extraVolumeMounts:
       - name: secdash-airflow-dags
         mountPath: /opt/airflow/dags
+        readOnly: true
       - name: secdash-airflow-shared
         mountPath: /opt/airflow/shared
     waitForMigrations:
@@ -115,6 +126,7 @@ airflow:
     extraVolumeMounts:
       - name: secdash-airflow-dags
         mountPath: /opt/airflow/dags
+        readOnly: true
       - name: secdash-airflow-shared
         mountPath: /opt/airflow/shared
     waitForMigrations:
@@ -141,6 +153,7 @@ airflow:
     extraVolumeMounts:
       - name: secdash-airflow-dags
         mountPath: /opt/airflow/dags
+        readOnly: true
       - name: secdash-airflow-shared
         mountPath: /opt/airflow/shared
     waitForMigrations:
@@ -158,7 +171,14 @@ airflow:
     waitForMigrations:
       enabled: false
 
+  createUserJob:
+    enabled: false
+    serviceAccount:
+      create: false
+
   webserver:
+    defaultUser:
+      enabled: false
     replicas: 1
     resources:
       limits:
@@ -235,6 +255,8 @@ airflow:
 postgresql:
   enabled: true
   primary:
+    networkPolicy:
+      enabled: false
     podSecurityContext:
       enabled: false
     containerSecurityContext:
@@ -328,6 +350,7 @@ minio:
     tag: b18777be5b13c0f272a3ab67b3e3370c16a6b2b9 # pragma: allowlist secret
 
   route:
+    enabled: false
     host:
 
   nameOverride: "minio"
@@ -427,6 +450,9 @@ mongodb:
   podSecurityContext:
     enabled: false
   containerSecurityContext:
+    enabled: false
+
+  networkPolicy:
     enabled: false
 
   arbiter:

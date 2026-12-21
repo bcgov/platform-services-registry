@@ -321,6 +321,15 @@ def fetch_sonarscan_projects(mongo_conn_id, concurrency, gh_token, **context):
         print(f"[fetch_sonarscan_projects] Error: {e}")
 
 
+def fetch_sonarscan_projects_from_env(mongo_conn_id, concurrency, gh_token_env="GH_TOKEN", **context):
+    return fetch_sonarscan_projects(
+        mongo_conn_id=mongo_conn_id,
+        concurrency=concurrency,
+        gh_token=os.environ[gh_token_env],
+        **context,
+    )
+
+
 def load_sonarscan_results(mongo_conn_id):
     """
     Load SonarScan results into MongoDB.

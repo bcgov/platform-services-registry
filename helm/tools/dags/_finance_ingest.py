@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import time
 from datetime import datetime, timezone
 from typing import Callable
@@ -358,3 +359,37 @@ def trigger_finance_ingest(
             )
     _raise_if_provider_failures(results)
     return results
+
+
+def trigger_finance_ingest_from_env(
+    base_url: str,
+    kc_auth_url: str,
+    kc_realm: str,
+    kc_client_id_env: str,
+    kc_client_secret_env: str,
+    base_url_env: str | None = None,
+    kc_auth_url_env: str | None = None,
+    kc_realm_env: str | None = None,
+    fetch_rows: FetchRows | None = None,
+    billing_env: str | None = None,
+    time_budget_seconds: float | None = None,
+    use_dev_data: bool = False,
+):
+    resolved_base_url = os.getenv(base_url_env, base_url) if base_url_env else base_url
+    resolved_kc_auth_url = os.getenv(kc_auth_url_env, kc_auth_url) if kc_auth_url_env else kc_auth_url
+    resolved_kc_realm = os.getenv(kc_realm_env, kc_realm) if kc_realm_env else kc_realm
+    resolved_fetch_rows = fetch_rows
+    if resolved_fetch_rows is None and use_dev_data:
+        from _finance_ingest_dev_data import make_dev_fetch_rows
+
+        resolved_fetch_rows = make_dev_fetch_rows()
+    return trigger_finance_ingest(
+        base_url=resolved_base_url,
+        kc_auth_url=resolved_kc_auth_url,
+        kc_realm=resolved_kc_realm,
+        kc_client_id=os.getenv(kc_client_id_env),
+        kc_client_secret=os.getenv(kc_client_secret_env),
+        fetch_rows=resolved_fetch_rows,
+        billing_env=billing_env,
+        time_budget_seconds=time_budget_seconds,
+    )

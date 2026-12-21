@@ -1,4 +1,4 @@
-{{- if and .Values.airflow.enabled (gt .Release.Revision 1)}}
+{{- if and .Values.airflow.enabled (or (gt .Release.Revision 1) .Release.IsUpgrade) }}
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -17,7 +17,8 @@ spec:
     spec:
       containers:
         - name: {{ include "main.fullname" . }}-airflow-dags-copy
-          image: junminahn/rsync:latest
+          image: {{ .Values.dags.rsyncImage.registry }}/{{ .Values.dags.rsyncImage.repository }}{{- if .Values.dags.rsyncImage.digest }}@{{ .Values.dags.rsyncImage.digest }}{{- else }}:{{ .Values.dags.rsyncImage.tag }}{{- end }}
+          imagePullPolicy: {{ .Values.dags.rsyncImage.pullPolicy | default "IfNotPresent" }}
           command: [/bin/sh, -c]
           args:
             - |

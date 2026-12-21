@@ -101,7 +101,7 @@ template:
 .PHONY: dags
 dags: helm-dep
 dags:
-	@helm upgrade $(call arguments) --set airflow.migrateDatabaseJob.enabled="false" --set airflow.webserver.defaultUser.enabled="false"
+	@helm upgrade $(call arguments) --set airflow.migrateDatabaseJob.enabled="false" --set airflow.createUserJob.enabled="false" --set airflow.webserver.defaultUser.enabled="false"
 
 .PHONY: force-install
 force-install: uninstall

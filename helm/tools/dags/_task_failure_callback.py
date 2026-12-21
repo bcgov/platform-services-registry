@@ -2,10 +2,9 @@ import os
 import requests
 import json
 
-N8N_MSTEAMS_WEBHOOK_URL = os.getenv("N8N_MSTEAMS_WEBHOOK_URL")
-
 
 def send_alert(context, dag):
+    webhook_url = os.getenv("N8N_MSTEAMS_WEBHOOK_URL")
     task_instance = context.get("task_instance")
     task_id = task_instance.task_id
     execution_date = context.get("execution_date")
@@ -24,6 +23,6 @@ def send_alert(context, dag):
     }
 
     try:
-        requests.post(N8N_MSTEAMS_WEBHOOK_URL, data=json.dumps(payload), headers={"Content-Type": "application/json"})
-    except requests.exceptions.RequestException as e:
+        requests.post(webhook_url, data=json.dumps(payload), headers={"Content-Type": "application/json"})
+    except requests.exceptions.RequestException:
         pass

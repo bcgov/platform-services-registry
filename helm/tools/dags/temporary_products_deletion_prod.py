@@ -1,15 +1,14 @@
-import os
 from airflow import DAG
 from airflow.operators.python import PythonOperator
 from datetime import datetime, timedelta
-from _temporary_products_deletion import send_temp_products_deletion_request
+from _temporary_products_deletion import send_temp_products_deletion_request_from_env
 from _task_failure_callback import send_alert
 
 MONGO_CONN_ID = "pltsvc-prod"
 KEYCLOAK_AUTH_URL = "https://loginproxy.gov.bc.ca/auth"
 KEYCLOAK_REALM = "platform-services"
-REGISTRY_SA_ID = os.getenv("PROD_REGISTRY_SA_ID")
-REGISTRY_SA_SECRET = os.getenv("PROD_REGISTRY_SA_SECRET")
+REGISTRY_SA_ID_ENV = "PROD_REGISTRY_SA_ID"
+REGISTRY_SA_SECRET_ENV = "PROD_REGISTRY_SA_SECRET"  # pragma: allowlist secret
 REGISTRY_DELETE_URL_TEMPLATE = "https://pltsvc.apps.silver.devops.gov.bc.ca/api/v1/private-cloud/products/{}/archive"
 
 with DAG(
@@ -22,12 +21,12 @@ with DAG(
 ) as dag:
     t1 = PythonOperator(
         task_id="send-temp-products-deletion-request",
-        python_callable=send_temp_products_deletion_request,
+        python_callable=send_temp_products_deletion_request_from_env,
         op_kwargs={
             "kc_auth_url": KEYCLOAK_AUTH_URL,
             "kc_realm": KEYCLOAK_REALM,
-            "kc_client_id": REGISTRY_SA_ID,
-            "kc_client_secret": REGISTRY_SA_SECRET,
+            "kc_client_id_env": REGISTRY_SA_ID_ENV,
+            "kc_client_secret_env": REGISTRY_SA_SECRET_ENV,
             "mongo_conn_id": MONGO_CONN_ID,
             "product_deletion_url_template": REGISTRY_DELETE_URL_TEMPLATE,
         },
