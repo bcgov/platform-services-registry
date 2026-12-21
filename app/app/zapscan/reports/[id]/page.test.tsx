@@ -113,6 +113,28 @@ describe('sanitizeZapReportHtml', () => {
     expect(output).toBe(style + '<a href="about:srcdoc#risk&amp;&quot;&gt;&lt;">Risk</a><a name="risk"></a>');
   });
 
+  it('opens external links in a new tab and keeps fragment links in place', () => {
+    const output = sanitizeZapReportHtml(
+      [
+        '<a href="https://cwe.mitre.org/data/definitions/693.html">CWE</a>',
+        '<a href="HTTP://example.com/info" target="_self" rel="opener">HTTP</a>',
+        '<a href="#alert-1" target="_blank">Anchor</a>',
+        '<a href="javascript:alert(1)" target="_blank">JS</a>',
+        '<a href="data:text/html,hi">Data</a>',
+      ].join(''),
+    );
+
+    expect(output).toBe(
+      [
+        '<a href="https://cwe.mitre.org/data/definitions/693.html" target="_blank" rel="noopener noreferrer">CWE</a>',
+        '<a href="HTTP://example.com/info" target="_blank" rel="noopener noreferrer">HTTP</a>',
+        '<a href="about:srcdoc#alert-1">Anchor</a>',
+        '<a>JS</a>',
+        '<a>Data</a>',
+      ].join(''),
+    );
+  });
+
   it.each(['/relative', '../other', '?query', 'https:relative', 'aBout&#58;srcdoc#raw', 'java&#9;script:bad()'])(
     'removes relative or untrusted href %s',
     (href) => {
@@ -158,6 +180,16 @@ describe('sanitizeZapReportHtml', () => {
     ]);
   });
 });
+
+const SANDBOX = 'allow-popups allow-popups-to-escape-sandbox';
+
+function expectSandboxIsolated(sandbox: string | undefined) {
+  const tokens = (sandbox ?? '').split(/\s+/);
+  expect(tokens).toEqual(expect.arrayContaining(['allow-popups', 'allow-popups-to-escape-sandbox']));
+  for (const token of ['allow-scripts', 'allow-same-origin', 'allow-top-navigation', 'allow-forms']) {
+    expect(tokens).not.toContain(token);
+  }
+}
 
 describe('ZAP scan report Page', () => {
   const mockedGetServerSession = getServerSession as jest.Mock;
@@ -208,7 +240,8 @@ describe('ZAP scan report Page', () => {
 
     expect(element.type).toBe('iframe');
     expect(element.props.title).toBe('ZAP Scan Report');
-    expect(element.props.sandbox).toBe('');
+    expect(element.props.sandbox).toBe(SANDBOX);
+    expectSandboxIsolated(element.props.sandbox);
     expect(element.props.className).toBe('w-full h-screen border-0');
     expect(element.props.dangerouslySetInnerHTML).toBeUndefined();
 
@@ -227,7 +260,7 @@ describe('ZAP scan report Page', () => {
     const markup = renderToStaticMarkup(element);
     expect(markup).toContain('<iframe ');
     expect(markup).toContain('title="ZAP Scan Report"');
-    expect(markup).toContain('sandbox=""');
+    expect(markup).toContain(`sandbox="${SANDBOX}"`);
     expect(markup).toMatch(/srcdoc="/i);
   });
 
@@ -242,7 +275,7 @@ describe('ZAP scan report Page', () => {
       throw new Error('Expected React element');
     }
     expect(element.type).toBe('iframe');
-    expect(element.props.sandbox).toBe('');
+    expect(element.props.sandbox).toBe(SANDBOX);
     expect(element.props.srcDoc).toBe('');
   });
 });

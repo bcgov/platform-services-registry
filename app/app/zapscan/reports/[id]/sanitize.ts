@@ -77,10 +77,18 @@ const ZAP_REPORT_SANITIZE_OPTIONS: sanitizeHtml.IOptions = {
       if (href.startsWith('#')) {
         attribs.href = `about:srcdoc${href}`;
         delete attribs.target;
-      } else if (/^(?:https?:\/\/|mailto:)/i.test(href)) {
+      } else if (/^https?:\/\//i.test(href)) {
+        // Open external links in a new tab: framing is usually refused, and the
+        // iframe sandbox only allows popups, not top-level navigation.
+        attribs.href = href;
+        attribs.target = '_blank';
+        attribs.rel = 'noopener noreferrer';
+      } else if (/^mailto:/i.test(href)) {
         attribs.href = href;
       } else {
         delete attribs.href;
+        delete attribs.target;
+        delete attribs.rel;
       }
       return { tagName, attribs };
     },
