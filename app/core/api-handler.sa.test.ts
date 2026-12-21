@@ -100,8 +100,7 @@ describe('createApiHandler service account checks', () => {
       { idirGuid: '' },
       { idirGuid: [] },
       { idirGuid: 'unknown-guid' },
-      { idirGuid: mockNoRoleUsers[1].idirGuid },
-    ])('rejects missing or mismatched Registry owners (%p)', async ({ idirGuid }) => {
+    ])('rejects missing or unknown Registry owners (%p)', async ({ idirGuid }) => {
       SERVICE_ACCOUNT_DATA.jwtData = {
         azp: `${USER_SA_PREFIX}${TEST_USER.id}`,
         service_account_type: 'user',
@@ -184,11 +183,11 @@ describe('createApiHandler service account checks', () => {
       expect(res.status).toBe(401);
     });
 
+    // Existing Keycloak clients are not required to follow the Registry naming convention.
     it.each([
       ['missing azp', undefined],
-      ['team prefix on user token', `${TEAM_SA_PREFIX}abc123`],
       ['unrelated client id', 'some-other-client'],
-    ])('rejects with 401 for invalid user SA azp (%s)', async (_label, azp) => {
+    ])('accepts a user SA regardless of client id (%s)', async (_label, azp) => {
       SERVICE_ACCOUNT_DATA.jwtData = {
         ...(azp !== undefined ? { azp } : {}),
         service_account_type: 'user',
@@ -197,12 +196,15 @@ describe('createApiHandler service account checks', () => {
       SERVICE_ACCOUNT_DATA.user = {
         email: TEST_USER.email,
         enabled: true,
-        authRoleNames: [GlobalRole.Admin],
+        authRoleNames: [GlobalRole.PrivateReader],
         attributes: { idir_guid: TEST_USER.idirGuid },
       };
 
       const res = await saHandler(makeAuthorizedRequest(), {});
-      expect(res.status).toBe(401);
+      const data = await res.json();
+
+      expect(res.status).toBe(200);
+      expect(data.userId).toBe(TEST_USER.id);
     });
   });
 
@@ -224,16 +226,29 @@ describe('createApiHandler service account checks', () => {
       );
     });
 
+    // e.g. the existing provisioner and finance-ingest clients, which predate the naming convention.
     it.each([
       ['missing azp', undefined],
-      ['empty team id', TEAM_SA_PREFIX],
-      ['user prefix on team token', `${USER_SA_PREFIX}abc123`],
-      ['unrelated client id', 'some-other-client'],
-    ])('rejects with 401 for invalid team SA azp (%s)', async (_label, azp) => {
+      ['unrelated client id', 'provision-service-account-id'],
+    ])('accepts a team SA regardless of client id (%s)', async (_label, azp) => {
       SERVICE_ACCOUNT_DATA.jwtData = {
         ...(azp !== undefined ? { azp } : {}),
         service_account_type: 'team',
         roles: GlobalRole.PrivateAdmin,
+      };
+
+      const res = await saHandler(makeAuthorizedRequest(), {});
+      const data = await res.json();
+
+      expect(res.status).toBe(200);
+      expect(data.roles).toEqual(expect.arrayContaining([GlobalRole.ServiceAccount, GlobalRole.PrivateAdmin]));
+    });
+
+    it('rejects with 401 for an unknown service account type', async () => {
+      SERVICE_ACCOUNT_DATA.jwtData = {
+        azp: 'some-other-client',
+        service_account_type: 'unknown',
+        roles: GlobalRole.Admin,
       };
 
       const res = await saHandler(makeAuthorizedRequest(), {});

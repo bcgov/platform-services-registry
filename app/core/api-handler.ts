@@ -6,7 +6,7 @@ import { Session, PermissionsKey } from 'next-auth';
 import { getServerSession } from 'next-auth/next';
 import { z, TypeOf, ZodType } from 'zod';
 import { AUTH_SERVER_URL, AUTH_RELM } from '@/config';
-import { GlobalRole, TEAM_SA_PREFIX, USER_SA_PREFIX } from '@/constants';
+import { GlobalRole } from '@/constants';
 import { authOptions, generateSession } from '@/core/auth-options';
 import { findUser } from '@/services/keycloak/app-realm';
 import { checkArrayStringCondition, parseQueryString } from '@/utils/js';
@@ -90,10 +90,6 @@ function createApiHandler<
           const saType = jwtData.service_account_type;
 
           if (saType === 'user') {
-            if (typeof jwtData.azp !== 'string' || !jwtData.azp.startsWith(USER_SA_PREFIX)) {
-              return UnauthorizedResponse('invalid service account client');
-            }
-
             const kcUserId = jwtData['kc-userid'];
             if (typeof kcUserId !== 'string' || !kcUserId.trim())
               return UnauthorizedResponse("token missing required 'kc-userid' claim");
@@ -125,18 +121,10 @@ function createApiHandler<
                 idToken: '',
               },
             });
-            if (session.requiresRelogin || jwtData.azp !== `${USER_SA_PREFIX}${session.user.id}`) {
+            if (session.requiresRelogin) {
               return UnauthorizedResponse('invalid service account owner');
             }
           } else if (saType === 'team') {
-            if (
-              typeof jwtData.azp !== 'string' ||
-              !jwtData.azp.startsWith(TEAM_SA_PREFIX) ||
-              !jwtData.azp.slice(TEAM_SA_PREFIX.length).trim()
-            ) {
-              return UnauthorizedResponse('invalid service account client');
-            }
-
             const rolesStr = typeof jwtData.roles === 'string' ? jwtData.roles : '';
             const rolesArr: string[] = _uniq(_compact(rolesStr.split(',').map(_trim)));
 
