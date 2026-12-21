@@ -1,5 +1,5 @@
 import { Session } from 'next-auth';
-import { defaultResourceRequests, namespaceKeys, resourceKeys } from '@/constants/private-cloud';
+import { defaultResourceRequests } from '@/constants/private-cloud';
 import prisma from '@/core/prisma';
 import { OkResponse, UnauthorizedResponse } from '@/core/responses';
 import generateLicencePlate from '@/helpers/licence-plate';
@@ -28,14 +28,6 @@ function buildDefaultResourceRequestsEnv(): ResourceRequestsEnv {
     production: { ...defaultResourceRequests },
     tools: { ...defaultResourceRequests },
   };
-}
-
-function hasDefaultResourceRequests(resourceRequests: ResourceRequestsEnv): boolean {
-  return namespaceKeys.every((namespace) =>
-    resourceKeys.every(
-      (resource) => (resourceRequests[namespace][resource] ?? 0) === defaultResourceRequests[resource],
-    ),
-  );
 }
 
 export default async function createOp({ session, body }: { session: Session; body: PrivateCloudCreateRequestBody }) {
@@ -88,7 +80,7 @@ export default async function createOp({ session, body }: { session: Session; bo
 
   const canManageGpu = !!session.previews?.gpu && canManageGpuQuota(session);
   rest.resourceRequests = sanitizeGpuResourceRequests(rest.resourceRequests, rest.cluster, canManageGpu);
-  rest.golddrEnabled = rest.cluster === Cluster.GOLD && !rest.isTest && Boolean(rest.golddrEnabled);
+  rest.golddrEnabled = rest.cluster === Cluster.GOLD && Boolean(rest.golddrEnabled);
 
   const productData = {
     ...rest,
@@ -100,9 +92,7 @@ export default async function createOp({ session, body }: { session: Session; bo
     secondaryTechnicalLead: secondaryTechnicalLeadId ? { connect: { id: secondaryTechnicalLeadId } } : undefined,
   };
 
-  const canAutoApprove =
-    productData.isTest && !productData.golddrEnabled && hasDefaultResourceRequests(productData.resourceRequests);
-  const decisionStatus = canAutoApprove ? DecisionStatus.AUTO_APPROVED : DecisionStatus.PENDING;
+  const decisionStatus = productData.isTest ? DecisionStatus.AUTO_APPROVED : DecisionStatus.PENDING;
   const decisionDate = decisionStatus === DecisionStatus.AUTO_APPROVED ? new Date() : null;
 
   if (decisionStatus === DecisionStatus.AUTO_APPROVED) {

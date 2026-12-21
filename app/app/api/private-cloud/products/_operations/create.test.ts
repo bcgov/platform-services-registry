@@ -314,13 +314,13 @@ describe('Create Private Cloud Request - Validations', () => {
 
   it.each([
     {
-      name: 'pin resource requests to defaults and disable golddr for non-admin temporary product creation',
+      name: 'pin resource requests to defaults and keep golddr for non-admin temporary product creation',
       cluster: Cluster.GOLD,
       isTest: true,
       resourceRequests: customOversizedResourceRequests,
       actorRole: undefined,
       expectedDecisionStatus: DecisionStatus.AUTO_APPROVED,
-      expectedGolddrEnabled: false,
+      expectedGolddrEnabled: true,
       expectDefaultResources: true,
     },
     {
@@ -334,13 +334,13 @@ describe('Create Private Cloud Request - Validations', () => {
       expectDefaultResources: true,
     },
     {
-      name: 'pin resource requests to defaults and disable golddr when admin creates a temporary product',
+      name: 'pin resource requests to defaults and keep golddr when admin creates a temporary product',
       cluster: Cluster.GOLD,
       isTest: true,
       resourceRequests: resourceRequests2,
       actorRole: GlobalRole.Admin,
       expectedDecisionStatus: DecisionStatus.AUTO_APPROVED,
-      expectedGolddrEnabled: false,
+      expectedGolddrEnabled: true,
       expectDefaultResources: true,
     },
     {
