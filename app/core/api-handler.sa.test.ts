@@ -96,6 +96,27 @@ describe('createApiHandler service account checks', () => {
       expect(data.userId).toBe(TEST_USER.id);
     });
 
+    it.each([
+      { idirGuid: '' },
+      { idirGuid: [] },
+      { idirGuid: 'unknown-guid' },
+      { idirGuid: mockNoRoleUsers[1].idirGuid },
+    ])('rejects missing or mismatched Registry owners (%p)', async ({ idirGuid }) => {
+      SERVICE_ACCOUNT_DATA.jwtData = {
+        azp: `${USER_SA_PREFIX}${TEST_USER.id}`,
+        service_account_type: 'user',
+        'kc-userid': 'kc-user-1',
+      };
+      SERVICE_ACCOUNT_DATA.user = {
+        email: TEST_USER.email,
+        enabled: true,
+        authRoleNames: [GlobalRole.Admin],
+        attributes: { idir_guid: idirGuid },
+      };
+
+      expect((await saHandler(makeAuthorizedRequest(), {})).status).toBe(401);
+    });
+
     it('rejects with 401 when Keycloak user is not found', async () => {
       SERVICE_ACCOUNT_DATA.jwtData = {
         azp: `${USER_SA_PREFIX}${TEST_USER.id}`,
@@ -205,6 +226,7 @@ describe('createApiHandler service account checks', () => {
 
     it.each([
       ['missing azp', undefined],
+      ['empty team id', TEAM_SA_PREFIX],
       ['user prefix on team token', `${USER_SA_PREFIX}abc123`],
       ['unrelated client id', 'some-other-client'],
     ])('rejects with 401 for invalid team SA azp (%s)', async (_label, azp) => {

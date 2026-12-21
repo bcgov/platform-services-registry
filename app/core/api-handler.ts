@@ -8,7 +8,6 @@ import { z, TypeOf, ZodType } from 'zod';
 import { AUTH_SERVER_URL, AUTH_RELM } from '@/config';
 import { GlobalRole, TEAM_SA_PREFIX, USER_SA_PREFIX } from '@/constants';
 import { authOptions, generateSession } from '@/core/auth-options';
-import prisma from '@/core/prisma';
 import { findUser } from '@/services/keycloak/app-realm';
 import { checkArrayStringCondition, parseQueryString } from '@/utils/js';
 import { verifyKeycloakJwtTokenSafe } from '@/utils/node';
@@ -71,117 +70,93 @@ function createApiHandler<
           return UnauthorizedResponse('session requires relogin');
         }
 
-        if (!session) {
-          if (keycloakOauth2) {
-            const bearerToken = req.headers.get('authorization');
-            if (!bearerToken) {
-              return UnauthorizedResponse('not allowed to perform the task');
+        const needsServiceAccount = !session && useServiceAccount && !keycloakOauth2;
+        if (keycloakOauth2 || needsServiceAccount) {
+          const bearerToken = req.headers.get('authorization');
+          if (!bearerToken) return UnauthorizedResponse();
+
+          jwtData = await verifyKeycloakJwtTokenSafe({
+            jwtToken: bearerToken,
+            authUrl: keycloakOauth2?.authUrl ?? AUTH_SERVER_URL,
+            realm: keycloakOauth2?.realm ?? AUTH_RELM,
+            authorizedPresenter: keycloakOauth2?.clientId,
+            requiredClaims: keycloakOauth2 ? keycloakOauth2.requiredClaims : ['service_account_type'],
+          });
+
+          if (!jwtData) return UnauthorizedResponse('token verification failed: missing or invalid claims');
+        }
+
+        if (needsServiceAccount) {
+          const saType = jwtData.service_account_type;
+
+          if (saType === 'user') {
+            if (typeof jwtData.azp !== 'string' || !jwtData.azp.startsWith(USER_SA_PREFIX)) {
+              return UnauthorizedResponse('invalid service account client');
             }
 
-            const { authUrl = AUTH_SERVER_URL, realm = AUTH_RELM, clientId, requiredClaims } = keycloakOauth2;
+            const kcUserId = jwtData['kc-userid'];
+            if (typeof kcUserId !== 'string' || !kcUserId.trim())
+              return UnauthorizedResponse("token missing required 'kc-userid' claim");
 
-            jwtData = await verifyKeycloakJwtTokenSafe({
-              jwtToken: bearerToken,
-              authUrl,
-              realm,
-              authorizedPresenter: clientId,
-              requiredClaims,
+            const kcUser = await findUser(kcUserId);
+
+            if (kcUser?.enabled !== true) {
+              return UnauthorizedResponse('keycloak user not found or disabled');
+            }
+
+            const rawGuid = kcUser.attributes?.idir_guid;
+            const idirGuid = Array.isArray(rawGuid) ? rawGuid[0] : rawGuid;
+            if (typeof idirGuid !== 'string' || !idirGuid.trim())
+              return UnauthorizedResponse('missing service account owner');
+
+            session = await generateSession({
+              session: {} as Session,
+              token: {
+                idirGuid,
+                email: kcUser.email,
+              },
+              userSession: {
+                roles: kcUser.authRoleNames.concat(GlobalRole.ServiceAccount),
+                idirGuid,
+                teams: [],
+                sub: kcUserId,
+                accessToken: '',
+                refreshToken: '',
+                idToken: '',
+              },
             });
-
-            if (!jwtData) {
-              return UnauthorizedResponse('token verification failed: missing or invalid claims');
+            if (session.requiresRelogin || jwtData.azp !== `${USER_SA_PREFIX}${session.user.id}`) {
+              return UnauthorizedResponse('invalid service account owner');
             }
-          } else if (useServiceAccount) {
-            const bearerToken = req.headers.get('authorization');
-            if (!bearerToken) {
-              return UnauthorizedResponse('not allowed to perform the task');
+          } else if (saType === 'team') {
+            if (
+              typeof jwtData.azp !== 'string' ||
+              !jwtData.azp.startsWith(TEAM_SA_PREFIX) ||
+              !jwtData.azp.slice(TEAM_SA_PREFIX.length).trim()
+            ) {
+              return UnauthorizedResponse('invalid service account client');
             }
 
-            jwtData = await verifyKeycloakJwtTokenSafe({
-              jwtToken: bearerToken,
-              authUrl: AUTH_SERVER_URL,
-              realm: AUTH_RELM,
-              requiredClaims: ['service_account_type'],
+            const rolesStr = typeof jwtData.roles === 'string' ? jwtData.roles : '';
+            const rolesArr: string[] = _uniq(_compact(rolesStr.split(',').map(_trim)));
+
+            session = await generateSession({
+              session: {} as Session,
+              token: {
+                email: '',
+              },
+              userSession: {
+                roles: rolesArr.concat(GlobalRole.ServiceAccount),
+                idirGuid: '',
+                teams: [],
+                sub: '',
+                accessToken: '',
+                refreshToken: '',
+                idToken: '',
+              },
             });
-
-            if (!jwtData) {
-              return UnauthorizedResponse('token verification failed: missing or invalid claims');
-            }
-
-            const saType = jwtData.service_account_type;
-
-            if (saType === 'user') {
-              if (typeof jwtData.azp !== 'string' || !jwtData.azp.startsWith(USER_SA_PREFIX)) {
-                return UnauthorizedResponse('invalid service account client');
-              }
-
-              const kcUserId = jwtData['kc-userid'];
-              if (!kcUserId) return UnauthorizedResponse("token missing required 'kc-userid' claim");
-
-              const kcUser = await findUser(kcUserId);
-
-              if (kcUser?.enabled !== true) {
-                return UnauthorizedResponse('keycloak user not found or disabled');
-              }
-
-              const rawGuid = kcUser.attributes?.idir_guid;
-              const normalizedGuid = Array.isArray(rawGuid) ? rawGuid[0] : rawGuid;
-              const idirGuid =
-                typeof normalizedGuid === 'string' && normalizedGuid.length > 0 ? normalizedGuid : undefined;
-
-              if (idirGuid) {
-                const dbUser = await prisma.user.findUnique({
-                  where: { idirGuid },
-                  select: { archived: true },
-                });
-
-                if (dbUser?.archived) {
-                  return UnauthorizedResponse('user account is archived');
-                }
-              }
-
-              session = await generateSession({
-                session: {} as Session,
-                token: {
-                  idirGuid,
-                  email: kcUser.email,
-                },
-                userSession: {
-                  roles: kcUser.authRoleNames.concat(GlobalRole.ServiceAccount),
-                  idirGuid: idirGuid ?? '',
-                  teams: [],
-                  sub: kcUserId,
-                  accessToken: '',
-                  refreshToken: '',
-                  idToken: '',
-                },
-              });
-            } else if (saType === 'team') {
-              if (typeof jwtData.azp !== 'string' || !jwtData.azp.startsWith(TEAM_SA_PREFIX)) {
-                return UnauthorizedResponse('invalid service account client');
-              }
-
-              const rolesStr = typeof jwtData.roles === 'string' ? jwtData.roles : '';
-              const rolesArr: string[] = _uniq(_compact(rolesStr.split(',').map(_trim)));
-
-              session = await generateSession({
-                session: {} as Session,
-                token: {
-                  email: '',
-                },
-                userSession: {
-                  roles: rolesArr.concat(GlobalRole.ServiceAccount),
-                  idirGuid: '',
-                  teams: [],
-                  sub: '',
-                  accessToken: '',
-                  refreshToken: '',
-                  idToken: '',
-                },
-              });
-            } else {
-              return UnauthorizedResponse('invalid service account type');
-            }
+          } else {
+            return UnauthorizedResponse('invalid service account type');
           }
         }
 

@@ -7,17 +7,10 @@ TOKEN_REQUEST_TIMEOUT_SECONDS = 30
 TOKEN_CHECK_TIMEOUT_SECONDS = 60
 
 
-def is_all_booleans_true(data: Any, path: str = "") -> bool:
+def is_all_booleans_true(data: Any) -> bool:
     if isinstance(data, dict):
-        for key, value in data.items():
-            full_path = f"{path}.{key}" if path else key
-            if not is_all_booleans_true(value, full_path):
-                return False
-        return True
-    elif isinstance(data, bool):
-        return data
-    else:
-        return False
+        return bool(data) and all(is_all_booleans_true(value) for value in data.values())
+    return data is True
 
 
 def _first_env_value(env_vars: Sequence[str], default: Optional[str] = None) -> Optional[str]:
@@ -34,17 +27,14 @@ def _first_env_pair(
     id_env_vars: Sequence[str],
     secret_env_vars: Sequence[str],
 ) -> tuple[Optional[str], Optional[str]]:
-    if len(id_env_vars) == len(secret_env_vars):
-        for id_var, secret_var in zip(id_env_vars, secret_env_vars):
-            if not id_var or not secret_var:
-                continue
-            client_id = os.getenv(id_var)
-            client_secret = os.getenv(secret_var)
-            if client_id and client_secret:
-                return client_id, client_secret
-        return None, None
-
-    return _first_env_value(id_env_vars), _first_env_value(secret_env_vars)
+    if len(id_env_vars) != len(secret_env_vars):
+        raise ValueError("Mismatched Keycloak service account credential lists")
+    for id_var, secret_var in zip(id_env_vars, secret_env_vars):
+        client_id = os.getenv(id_var)
+        client_secret = os.getenv(secret_var)
+        if client_id and client_secret:
+            return client_id, client_secret
+    return None, None
 
 
 def _request_keycloak_access_token(
@@ -61,9 +51,12 @@ def _request_keycloak_access_token(
             "client_id": kc_client_id,
             "client_secret": kc_client_secret,
         },
+        allow_redirects=False,
         timeout=TOKEN_REQUEST_TIMEOUT_SECONDS,
     )
     response.raise_for_status()
+    if response.status_code != 200:
+        raise requests.HTTPError(f"Unexpected Keycloak response status {response.status_code}")
     try:
         token_data = response.json()
     except ValueError as exc:
@@ -88,7 +81,7 @@ def call_token_check_api(
     request_headers = dict(headers) if headers else {}
 
     has_authorization = any(key.lower() == "authorization" for key in request_headers)
-    if not has_authorization and any((kc_auth_url, kc_realm, kc_client_id, kc_client_secret)):
+    if not has_authorization:
         if not all((kc_auth_url, kc_realm, kc_client_id, kc_client_secret)):
             raise ValueError("Incomplete Keycloak service account configuration for token check API")
         access_token = _request_keycloak_access_token(
@@ -101,19 +94,20 @@ def call_token_check_api(
 
     response = requests.get(
         token_check_url,
-        headers=request_headers or None,
+        headers=request_headers,
         timeout=TOKEN_CHECK_TIMEOUT_SECONDS,
     )
 
     if response.status_code != 200:
         response.raise_for_status()
+        raise requests.HTTPError(f"Unexpected token check response status {response.status_code}")
 
     try:
         data = response.json()
     except ValueError as exc:
         raise ValueError("Failed to parse JSON response") from exc
 
-    if not is_all_booleans_true(data):
+    if not isinstance(data, dict) or not is_all_booleans_true(data):
         raise ValueError("One or more credentials or token checks failed")
 
     print("All credential and token checks passed successfully.")

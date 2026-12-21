@@ -2,6 +2,7 @@ import { generateKeyPairSync } from 'crypto';
 import { expect } from '@jest/globals';
 import jwt from 'jsonwebtoken';
 import { NextRequest } from 'next/server';
+import { Session } from 'next-auth';
 import { getServerSession } from 'next-auth/next';
 import { TEAM_SA_PREFIX } from '@/constants';
 import { OkResponse } from '@/core/responses';
@@ -70,6 +71,14 @@ describe('createApiHandler JWT verification', () => {
   afterEach(() => {
     process.env = originalEnv;
     jest.restoreAllMocks();
+  });
+
+  it('requires the configured OAuth client even with a browser session', async () => {
+    const handler = (await import('./api-handler')).default({ keycloakOauth2: { clientId: 'registry-gitops-ci' } })(
+      async () => OkResponse({ ok: true }),
+    );
+    mockedGetServerSession.mockResolvedValue({ roles: ['admin'] } as Session);
+    expect((await handler(new NextRequest('http://localhost/api/oauth'), {})).status).toBe(401);
   });
 
   it('does not export parseKeycloakJwtTokenSafe from @/utils/node', () => {

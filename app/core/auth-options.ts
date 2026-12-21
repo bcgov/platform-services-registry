@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import axios from 'axios';
 import { addMinutes } from 'date-fns';
 import jwt from 'jsonwebtoken';
@@ -11,21 +12,26 @@ import { IS_PROD, AUTH_SERVER_URL, AUTH_RELM, AUTH_RESOURCE, AUTH_SECRET, USER_T
 import { TEAM_SA_PREFIX, GlobalRole, RoleToSessionProp, sessionRolePropKeys } from '@/constants';
 import { logger } from '@/core/logging';
 import prisma from '@/core/prisma';
-import { EventType, Organization, TaskStatus, UserSession } from '@/prisma/client';
+import { EventType, Organization, Prisma, TaskStatus, UserSession } from '@/prisma/client';
 import { createEvent } from '@/services/db';
 import { upsertUser } from '@/services/db/user';
+
 interface DecodedToken {
   resource_access?: Record<string, { roles: string[] }>;
   idir_guid?: string;
-  email: string;
   sub: string;
 }
-type KeycloakProfileWithIdir = KeycloakProfile & { idir_guid?: string };
-async function updateUserSession(tokens?: { access_token?: string; refresh_token?: string; id_token?: string }) {
-  const { access_token = '', refresh_token = '', id_token = '' } = tokens ?? {};
 
-  const decodedToken = jwt.decode(access_token) as DecodedToken;
-  const { resource_access = {}, sub = '', email = '', idir_guid = '' } = decodedToken || {};
+type KeycloakProfileWithIdir = KeycloakProfile & { idir_guid?: string };
+
+function getSessionData(tokens: { access_token?: string; refresh_token?: string; id_token?: string }) {
+  const { access_token, refresh_token = '', id_token = '' } = tokens;
+
+  if (typeof access_token !== 'string') return null;
+  // Only called with tokens obtained directly from Keycloak by NextAuth or the refresh exchange.
+  const decodedToken = jwt.decode(access_token) as DecodedToken | null;
+  if (typeof decodedToken?.idir_guid !== 'string' || !decodedToken.idir_guid || !decodedToken.sub) return null;
+  const { resource_access = {}, sub, idir_guid } = decodedToken;
   const roles = _get(resource_access, `${AUTH_RESOURCE}.roles`, []) as string[];
   const teams: SessionTeam[] = [];
 
@@ -37,7 +43,7 @@ async function updateUserSession(tokens?: { access_token?: string; refresh_token
 
   const nextTokenRefreshTime = addMinutes(new Date(), USER_TOKEN_REFRESH_INTERVAL);
 
-  const userSessionData = {
+  return {
     idirGuid: idir_guid,
     nextTokenRefreshTime,
     roles,
@@ -47,65 +53,60 @@ async function updateUserSession(tokens?: { access_token?: string; refresh_token
     refreshToken: refresh_token,
     idToken: id_token,
   };
-
-  const userSession = await prisma.userSession.upsert({
-    where: { idirGuid: userSessionData.idirGuid },
-    create: userSessionData,
-    update: userSessionData,
-  });
-
-  return userSession;
 }
 
-async function endUserSession(idirGuid: string) {
-  const nextTokenRefreshTime = new Date();
+// Legacy MongoDB sessions and cookies have no version until their first revocation.
+function sessionFilter(idirGuid: string, sessionVersion?: string) {
+  return sessionVersion
+    ? { idirGuid, sessionVersion }
+    : { idirGuid, OR: [{ sessionVersion: null }, { sessionVersion: { isSet: false } }] };
+}
 
-  const userSessionData = {
-    idirGuid: idirGuid,
-    nextTokenRefreshTime,
+function revokedSession() {
+  return {
+    sessionVersion: randomUUID(),
+    nextTokenRefreshTime: new Date(),
     roles: [],
     teams: [],
     accessToken: '',
     refreshToken: '',
+    idToken: '',
+    sub: '',
   };
-
-  const userSession = await prisma.userSession.upsert({
-    where: { idirGuid: idirGuid },
-    create: { ...userSessionData, sub: '', idToken: '' },
-    update: userSessionData,
-  });
-
-  return userSession;
 }
 
-async function getNewTokens(refreshToken: string) {
+async function refreshSession(current: UserSession) {
+  if (!current.refreshToken) return null;
   const tokenEndpoint = `${AUTH_SERVER_URL}/realms/${AUTH_RELM}/protocol/openid-connect/token`;
   const params = new URLSearchParams({
     client_id: AUTH_RESOURCE,
     client_secret: AUTH_SECRET,
     grant_type: 'refresh_token',
-    refresh_token: refreshToken,
+    refresh_token: current.refreshToken,
   });
 
   try {
     const response = await axios.post(tokenEndpoint, params, {
+      timeout: 10000,
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded',
       },
     });
 
-    return response.data;
-  } catch (error) {
+    // Keycloak may omit unchanged refresh and ID tokens.
+    return getSessionData({ refresh_token: current.refreshToken, id_token: current.idToken, ...response.data });
+  } catch {
     return null;
   }
 }
 
-async function getUserSessionToRefresh(idirGuid: string) {
+async function getUserSessionToRefresh(idirGuid: string, sessionVersion?: string) {
   try {
     const now = new Date();
     const userSession = await prisma.userSession.update({
       where: {
-        idirGuid: idirGuid,
+        ...sessionFilter(idirGuid, sessionVersion),
+        accessToken: { not: '' },
         nextTokenRefreshTime: { lt: now },
       },
       data: {
@@ -114,8 +115,9 @@ async function getUserSessionToRefresh(idirGuid: string) {
     });
 
     return userSession;
-  } catch {
-    return null;
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') return null;
+    throw error;
   }
 }
 
@@ -126,7 +128,7 @@ export async function generateSession({
 }: {
   session: Session;
   token?: JWT;
-  userSession?: Omit<UserSession, 'id' | 'nextTokenRefreshTime'> & { nextTokenRefreshTime?: Date };
+  userSession?: Omit<UserSession, 'id' | 'nextTokenRefreshTime' | 'sessionVersion'> & { nextTokenRefreshTime?: Date };
 }) {
   sessionRolePropKeys.forEach((key: SessionKeys) => {
     // @ts-ignore: Ignore TypeScript error for dynamic property assignment
@@ -153,52 +155,42 @@ export async function generateSession({
 
   session.tasks = [];
   session.requiresRelogin = false;
+  session.teams = [];
+  session.userId = null;
+  session.userEmail = null;
+  session.idToken = '';
+  session.kcUserId = '';
 
   if (token?.idirGuid) {
     const [user, userSession] = await Promise.all([
       prisma.user.findFirst({
         where: { idirGuid: token.idirGuid },
-        select: { id: true, email: true, image: true, idirGuid: true },
+        select: { id: true, email: true, image: true, idirGuid: true, archived: true },
       }),
       userSessionOverride ??
         prisma.userSession.findFirst({
-          where: { idirGuid: token.idirGuid },
+          where: sessionFilter(token.idirGuid, token.sessionVersion),
         }),
     ]);
 
-    const isInvalidDbSession = !userSessionOverride && !userSession?.accessToken;
-
-    if (isInvalidDbSession) {
-      session.idToken = '';
-      session.kcUserId = '';
+    if (!user || user.archived || !userSession || (!userSessionOverride && !userSession.accessToken)) {
       session.roles = [];
-      session.teams = [];
-      session.userId = null;
-      session.userEmail = null;
       session.requiresRelogin = true;
     } else {
-      if (userSession) {
-        session.user.idirGuid = userSession.idirGuid;
-        session.idToken = userSession.idToken;
-        session.kcUserId = userSession.sub;
-        // Copy to avoid mutating the caller's array when roles are appended below.
-        session.roles = [...userSession.roles];
-        session.teams = userSession.teams;
-        session.requiresRelogin = false;
-        session.nextTokenRefreshTime = userSession.nextTokenRefreshTime;
-      }
-
-      if (user) {
-        session.user.id = user.id;
-        session.user.email = user.email;
-        session.user.image = user.image;
-        session.user.idirGuid = user.idirGuid;
-        session.userId = user.id;
-        session.userEmail = user.email;
-        session.roles.push(GlobalRole.User);
-      }
-
-      session.user.name = token.name ?? '';
+      session.idToken = userSession.idToken;
+      session.kcUserId = userSession.sub;
+      session.roles = [...userSession.roles, GlobalRole.User];
+      session.teams = userSession.teams;
+      session.nextTokenRefreshTime = userSession.nextTokenRefreshTime;
+      session.user = {
+        id: user.id,
+        email: user.email,
+        image: user.image,
+        idirGuid: user.idirGuid,
+        name: token.name ?? '',
+      };
+      session.userId = user.id;
+      session.userEmail = user.email;
     }
   } else if (!userSessionOverride && token) {
     session.requiresRelogin = true;
@@ -431,7 +423,7 @@ export const authOptions: AuthOptions = {
 
       const lastSeen = new Date();
 
-      const upsertedUser = await upsertUser(idir_guid, { lastSeen });
+      let upsertedUser = await upsertUser(idir_guid, { lastSeen });
       if (!upsertedUser) {
         const data = {
           providerUserId: '',
@@ -447,35 +439,44 @@ export const authOptions: AuthOptions = {
           jobTitle: '',
           lastSeen,
         };
-        await prisma.user.upsert({
+        upsertedUser = await prisma.user.upsert({
           where: { idirGuid: idir_guid },
           update: data,
           create: data,
         });
       }
 
-      return true;
+      return !upsertedUser.archived;
     },
     async jwt({ token, account }: { token: JWT; account: Account | null }) {
       if (account) {
-        const updatedSession = await updateUserSession(account);
-        if (updatedSession.idirGuid) token.idirGuid = updatedSession.idirGuid;
+        const data = getSessionData(account);
+        if (!data) throw new Error('Missing identity in Keycloak access token');
+        const session = await prisma.userSession.upsert({
+          where: { idirGuid: data.idirGuid },
+          create: { ...data, sessionVersion: randomUUID() },
+          update: data,
+        });
+        token.idirGuid = session.idirGuid;
+        token.sessionVersion = session.sessionVersion ?? undefined;
         return token;
       }
 
-      if (!token.idirGuid) {
-        return token;
-      }
+      if (!token.idirGuid) return token;
 
-      const userSessToRefresh = await getUserSessionToRefresh(token.idirGuid);
-      if (userSessToRefresh) {
-        const newTokens = userSessToRefresh.refreshToken ? await getNewTokens(userSessToRefresh.refreshToken) : null;
-        if (newTokens) {
-          const refreshedSession = await updateUserSession(newTokens);
-          if (refreshedSession.idirGuid) token.idirGuid = refreshedSession.idirGuid;
-        } else {
-          await endUserSession(token.idirGuid);
-        }
+      const current = await getUserSessionToRefresh(token.idirGuid, token.sessionVersion);
+      if (current) {
+        const data = await refreshSession(current);
+        // A sign-out or a new login may have replaced these credentials during the network request.
+        await prisma.userSession.updateMany({
+          where: {
+            ...sessionFilter(current.idirGuid, token.sessionVersion),
+            id: current.id,
+            refreshToken: current.refreshToken,
+            nextTokenRefreshTime: current.nextTokenRefreshTime,
+          },
+          data: data?.idirGuid === current.idirGuid && data.sub === current.sub ? data : revokedSession(),
+        });
       }
 
       return token;
@@ -498,7 +499,11 @@ export const authOptions: AuthOptions = {
     async signOut({ session, token }: { session: Session; token: JWT }) {
       if (!token?.idirGuid) return;
 
-      await endUserSession(token.idirGuid);
+      const { count } = await prisma.userSession.updateMany({
+        where: sessionFilter(token.idirGuid, token.sessionVersion),
+        data: revokedSession(),
+      });
+      if (!count) return;
 
       const loggedInUser = await prisma.user.findUnique({
         where: { idirGuid: token.idirGuid },

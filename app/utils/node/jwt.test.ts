@@ -91,7 +91,7 @@ describe('utils/node/jwt', () => {
 
     const [message, metadata] = errorSpy.mock.calls[0] as unknown as [string, Record<string, unknown>];
     expect(message).toBe('verifyKeycloakJwtTokenSafe:');
-    expect(metadata).toEqual({ error: expect.any(Error) });
+    expect(metadata).toEqual({ errorType: 'JsonWebTokenError' });
     expect(metadata).not.toHaveProperty('token');
 
     const serializedArgs = JSON.stringify(errorSpy.mock.calls);

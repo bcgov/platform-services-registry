@@ -70,6 +70,23 @@ describe('POST /api/public-cloud/finance/ingest/lines', () => {
     expect(res.headers.get('retry-after')).toBe('5');
   });
 
+  it('passes an explicit empty replacement through to persistence', async () => {
+    await mockSessionByRole(GlobalRole.Admin);
+    const req = new NextRequest('http://localhost/api/public-cloud/finance/ingest/lines', {
+      method: 'POST',
+      body: JSON.stringify({ provider: 'AWS_LZA', year: 2026, month: 7, lines: [], allowEmptyReplace: true }),
+    });
+    mockPersist.mockResolvedValue({
+      runId: 'empty',
+      rowsLoaded: 0,
+      rowsUnmatched: 0,
+      flagsRaised: 0,
+      status: FinanceIngestionStatus.SUCCESS,
+    });
+    expect((await POST(req, {})).status).toBe(200);
+    expect(mockPersist).toHaveBeenCalledWith(expect.objectContaining({ lines: [], allowEmptyReplace: true }));
+  });
+
   it('rejects payloads exceeding the maximum line count', async () => {
     await mockSessionByRole(GlobalRole.Admin);
     const lines = Array.from({ length: MAX_FINANCE_INGEST_LINES + 1 }, () => ({

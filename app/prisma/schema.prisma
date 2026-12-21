@@ -74,6 +74,8 @@ model User {
 model UserSession {
   id                   String        @id @default(auto()) @map("_id") @db.ObjectId
   idirGuid             String        @unique
+  /// Rotated on revocation so a subsequent login cannot reactivate old cookies.
+  sessionVersion       String?
   nextTokenRefreshTime DateTime
   accessToken          String
   refreshToken         String

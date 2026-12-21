@@ -65,6 +65,7 @@ class TokenCheckHelperTests(unittest.TestCase):
                 "client_id": "z_pltsvc-tsa-check",
                 "client_secret": "test-sa-secret",  # pragma: allowlist secret
             },
+            allow_redirects=False,
             timeout=TOKEN_REQUEST_TIMEOUT_SECONDS,
         )
         mock_get.assert_called_once_with(
@@ -109,7 +110,29 @@ class TokenCheckHelperTests(unittest.TestCase):
             patch("_token_check.requests.get", return_value=check_resp),
             self.assertRaisesRegex(ValueError, "Failed to parse JSON response"),
         ):
+            call_token_check_api(
+                base_url="https://dev-pltsvc.example.test", headers={"Authorization": "Bearer explicit-token"}
+            )
+
+    def test_rejects_anonymous_checks(self):
+        with patch("_token_check.requests.get") as mock_get, self.assertRaises(ValueError):
             call_token_check_api(base_url="https://dev-pltsvc.example.test")
+        mock_get.assert_not_called()
+
+    def test_rejects_empty_checks_and_unexpected_statuses(self):
+        for status, data, error in [
+            (200, {}, ValueError),
+            (200, {"metrics": {}}, ValueError),
+            (202, {"ok": True}, requests.HTTPError),
+        ]:
+            with (
+                self.subTest(status=status, data=data),
+                patch("_token_check.requests.get", return_value=FakeResponse(status, data)),
+                self.assertRaises(error),
+            ):
+                call_token_check_api(
+                    base_url="https://dev-pltsvc.example.test", headers={"Authorization": "Bearer explicit-token"}
+                )
 
     def test_call_token_check_api_from_env_prefers_token_check_sa_and_falls_back_to_finance_sa(self):
         token_resp = FakeResponse(status_code=200, json_data={"access_token": "env-token"})

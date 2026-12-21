@@ -156,12 +156,12 @@ export async function mockUserServiceAccountByIdirGuid(idirGuid?: string) {
   const mockUser = findMockUserByIdirGuid(idirGuid);
   if (!mockUser) return;
 
-  await upsertMockUser(mockUser);
+  const owner = await upsertMockUser(mockUser);
 
   const kcUserId = `kc-${mockUser.idirGuid}`;
 
   SERVICE_ACCOUNT_DATA.jwtData = {
-    azp: `${USER_SA_PREFIX}${mockUser.id || mockUser.idirGuid}`,
+    azp: `${USER_SA_PREFIX}${owner.id}`,
     service_account_type: 'user',
     'kc-userid': kcUserId,
   };
@@ -175,30 +175,8 @@ export async function mockUserServiceAccountByIdirGuid(idirGuid?: string) {
 }
 
 export async function mockUserServiceAccountByRole(role?: string) {
-  mockedGetServerSession.mockResolvedValue(null);
-  SERVICE_ACCOUNT_DATA.jwtData = null;
-  SERVICE_ACCOUNT_DATA.user = null;
-  SERVICE_ACCOUNT_DATA.team = null;
-  if (!role) return;
-
-  const mockUser = findMockUserbyRole(role);
-  if (!mockUser) return;
-  await upsertMockUser(mockUser);
-
-  const kcUserId = `kc-${mockUser.idirGuid}`;
-
-  SERVICE_ACCOUNT_DATA.jwtData = {
-    azp: `${USER_SA_PREFIX}${mockUser.id || mockUser.idirGuid}`,
-    service_account_type: 'user',
-    'kc-userid': kcUserId,
-  };
-
-  SERVICE_ACCOUNT_DATA.user = {
-    email: mockUser.email,
-    enabled: true,
-    authRoleNames: mockUser.roles.concat(),
-    attributes: { idir_guid: mockUser.idirGuid },
-  };
+  const user = role ? findMockUserbyRole(role) : undefined;
+  return mockUserServiceAccountByIdirGuid(user?.idirGuid);
 }
 
 export async function mockTeamServiceAccount(roles: string[]) {

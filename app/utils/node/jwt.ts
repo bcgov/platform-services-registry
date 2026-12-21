@@ -135,7 +135,8 @@ export async function verifyKeycloakJwtTokenSafe({
     const result = await verifyJwtToken({ jwtToken, issuer, jwksUri, audience, authorizedPresenter, requiredClaims });
     return result;
   } catch (error) {
-    logger.error('verifyKeycloakJwtTokenSafe:', { error });
+    // Parser messages can contain parts of the decoded payload.
+    logger.error('verifyKeycloakJwtTokenSafe:', { errorType: error instanceof Error ? error.name : 'UnknownError' });
     return null;
   }
 }

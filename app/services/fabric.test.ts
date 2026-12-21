@@ -85,9 +85,7 @@ describe('generateReportEmbedToken', () => {
     mockAdapter.mockImplementation(powerBiResponses);
     const { generateReportEmbedToken } = loadFabric();
 
-    await expect(generateReportEmbedToken('workspace-id', 'report-id')).rejects.toThrow(
-      'Fabric report lookup failed: lookup failed',
-    );
+    await expect(generateReportEmbedToken('workspace-id', 'report-id')).rejects.toThrow('Fabric report lookup failed');
     await expect(generateReportEmbedToken('workspace-id', 'report-id')).resolves.toMatchObject({
       embedToken: 'embed-token',
     });
@@ -162,11 +160,11 @@ describe('validateFabricReportAccess', () => {
   });
 
   it('fails when a report is not configured or cannot be looked up', async () => {
-    mockAdapter.mockImplementation(() => Promise.reject(new Error('forbidden')));
+    mockAdapter.mockImplementation(() => Promise.reject(new Error('forbidden: Bearer sensitive-fresh-token')));
     const { validateFabricReportAccess } = loadFabric();
 
     await expect(validateFabricReportAccess(['report-a', ''])).resolves.toBe(false);
-    await expect(validateFabricReportAccess(['report-a'])).rejects.toThrow('Fabric report lookup failed: forbidden');
+    await expect(validateFabricReportAccess(['report-a'])).rejects.toThrow(/^Fabric report lookup failed$/);
   });
 
   it('sanitizes Axios errors from report lookups so bearer tokens are not exposed', async () => {
@@ -175,7 +173,7 @@ describe('validateFabricReportAccess', () => {
     mockAdapter.mockImplementationOnce((config: InternalAxiosRequestConfig) =>
       Promise.reject(
         new AxiosError('Request failed with status code 403', 'ERR_BAD_REQUEST', config, undefined, {
-          data: { error: { code: 'PowerBIEntityNotFound' } },
+          data: { error: { code: 'PowerBIEntityNotFound', message: config.headers.Authorization } },
           status: 403,
           statusText: 'Forbidden',
           headers: new AxiosHeaders(),

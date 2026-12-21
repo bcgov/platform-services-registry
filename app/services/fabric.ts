@@ -33,14 +33,10 @@ export function isFabricConfigured() {
   return Boolean(FABRIC_TENANT_ID && FABRIC_CLIENT_ID && FABRIC_CLIENT_SECRET && FABRIC_WORKSPACE_ID);
 }
 
-// Axios errors carry request config (bearer token, client secret), so only surface the status and response body.
+// Both request configs and upstream error messages can contain credentials.
 function toFabricError(error: unknown, action: string) {
-  if (isAxiosError(error)) {
-    const detail = error.response ? `${error.response.status} ${JSON.stringify(error.response.data)}` : error.code;
-    return new Error(`Fabric ${action} failed: ${detail}`);
-  }
-
-  return new Error(`Fabric ${action} failed: ${error instanceof Error ? error.message : String(error)}`);
+  const status = isAxiosError(error) ? error.response?.status : undefined;
+  return new Error(`Fabric ${action} failed${typeof status === 'number' ? `: ${status}` : ''}`);
 }
 
 let cachedToken: { token: string; expiresAt: number } | null = null;
@@ -93,9 +89,7 @@ const instance = axios.create({
 });
 
 instance.interceptors.request.use(async (config) => {
-  const existingAuth =
-    typeof config.headers?.get === 'function' ? config.headers.get('Authorization') : config.headers?.Authorization;
-  if (!existingAuth) {
+  if (!config.headers.has('Authorization')) {
     config.headers.Authorization = `Bearer ${await getAccessToken()}`;
   }
   return config;

@@ -56,6 +56,98 @@ describe('auth-options session lifecycle', () => {
     await prisma.userSession.deleteMany();
   });
 
+  const login = async () =>
+    authOptions.callbacks!.jwt!({
+      token: {},
+      account: {
+        access_token: createAccessToken({
+          idir_guid: TEST_USER.idirGuid,
+          email: TEST_USER.email,
+          sub: 'kc-sub-1',
+          roles: [GlobalRole.Admin],
+        }),
+        refresh_token: 'refresh',
+        id_token: 'id',
+      },
+    } as any);
+
+  it('keeps an old cookie revoked after a new login, including a late sign-out', async () => {
+    const token = await login();
+    expect((await generateSession({ session: {} as Session, token })).isAdmin).toBe(true);
+    await authOptions.events!.signOut!({ token } as any);
+
+    const next = await login();
+    expect((await generateSession({ session: {} as Session, token })).requiresRelogin).toBe(true);
+    await authOptions.events!.signOut!({ token } as any);
+    expect((await generateSession({ session: {} as Session, token: next })).isAdmin).toBe(true);
+  });
+
+  it('does not restore credentials when a refresh finishes after logout', async () => {
+    const token = await login();
+    await prisma.userSession.update({
+      where: { idirGuid: TEST_USER.idirGuid },
+      data: { nextTokenRefreshTime: new Date(0) },
+    });
+    const post = jest.spyOn(axios, 'post').mockImplementationOnce(async () => {
+      await authOptions.events!.signOut!({ token } as any);
+      return {
+        data: {
+          access_token: createAccessToken({
+            idir_guid: TEST_USER.idirGuid,
+            email: TEST_USER.email,
+            sub: 'kc-sub-1',
+          }),
+        },
+      };
+    });
+
+    await authOptions.callbacks!.jwt!({ token, account: null } as any);
+    expect(post).toHaveBeenCalledTimes(1);
+    const record = await prisma.userSession.findUniqueOrThrow({ where: { idirGuid: TEST_USER.idirGuid } });
+    expect(record).toMatchObject({ accessToken: '', refreshToken: '', idToken: '', roles: [] });
+  });
+
+  it('keeps existing credentials when Keycloak returns only a new access token', async () => {
+    const token = await login();
+    const where = { idirGuid: TEST_USER.idirGuid };
+    await prisma.userSession.update({ where, data: { nextTokenRefreshTime: new Date(0) } });
+    const accessToken = createAccessToken({
+      idir_guid: TEST_USER.idirGuid,
+      email: TEST_USER.email,
+      sub: 'kc-sub-1',
+      roles: [GlobalRole.Reader],
+    });
+    jest.spyOn(axios, 'post').mockResolvedValueOnce({ data: { access_token: accessToken } });
+    await authOptions.callbacks!.jwt!({ token, account: null } as any);
+    const record = await prisma.userSession.findUniqueOrThrow({ where });
+    expect(record).toMatchObject({ accessToken, refreshToken: 'refresh', idToken: 'id', roles: [GlobalRole.Reader] });
+    expect((await generateSession({ session: {} as Session, token })).requiresRelogin).toBe(false);
+  });
+
+  it('revokes a session if a successful refresh response lacks a valid identity', async () => {
+    const token = await login();
+    await prisma.userSession.update({
+      where: { idirGuid: TEST_USER.idirGuid },
+      data: { nextTokenRefreshTime: new Date(0) },
+    });
+    jest.spyOn(axios, 'post').mockResolvedValueOnce({ data: {} });
+    await authOptions.callbacks!.jwt!({ token, account: null } as any);
+    expect((await generateSession({ session: {} as Session, token })).requiresRelogin).toBe(true);
+    expect(await prisma.userSession.count()).toBe(1);
+  });
+
+  it('clears privileges when a browser session owner is archived', async () => {
+    const token = await login();
+    const where = { idirGuid: TEST_USER.idirGuid };
+    await prisma.user.update({ where, data: { archived: true } });
+    try {
+      const session = await generateSession({ session: {} as Session, token });
+      expect(session).toMatchObject({ requiresRelogin: true, roles: [], permissionList: [] });
+    } finally {
+      await prisma.user.update({ where, data: { archived: false } });
+    }
+  });
+
   describe('callbacks.jwt', () => {
     const jwtCallback = authOptions.callbacks!.jwt!;
 
