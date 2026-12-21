@@ -36,7 +36,8 @@ export function isFabricConfigured() {
 // Both request configs and upstream error messages can contain credentials.
 function toFabricError(error: unknown, action: string) {
   const status = isAxiosError(error) ? error.response?.status : undefined;
-  return new Error(`Fabric ${action} failed${typeof status === 'number' ? `: ${status}` : ''}`);
+  const statusSuffix = typeof status === 'number' ? `: ${status}` : '';
+  return new Error(`Fabric ${action} failed${statusSuffix}`);
 }
 
 let cachedToken: { token: string; expiresAt: number } | null = null;
