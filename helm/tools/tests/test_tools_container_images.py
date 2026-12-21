@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from pathlib import Path
 
@@ -60,8 +61,8 @@ def test_rsync_dockerfile_and_workflow_are_configured():
 
     dockerfile = RSYNC_DOCKERFILE.read_text(encoding="utf-8")
     assert re.search(
-        r"^FROM\s+alpine:\d+\.\d+\.\d+", dockerfile, re.MULTILINE
-    ), "tools/rsync/Dockerfile must pin an explicit alpine patch version"
+        r"^FROM\s+alpine:\d+\.\d+\.\d+@sha256:[a-f0-9]{64}$", dockerfile, re.MULTILINE
+    ), "tools/rsync/Dockerfile must pin the Alpine patch version and image digest"
     assert ":latest" not in dockerfile
     assert "rsync" in dockerfile
     assert re.search(
@@ -74,16 +75,20 @@ def test_rsync_dockerfile_and_workflow_are_configured():
     assert build_step["with"]["image-name"] == "bcgov/pltsvc-tools-rsync"
     assert build_step["with"]["docker-context"] == "tools/rsync"
     assert build_step["with"]["docker-file"] == "tools/rsync/Dockerfile"
+    assert "type=raw,value=${{ steps.rsync.outputs.tag }}" in build_step["with"]["metadata-tags"]
 
 
-def _render_dags_copy_container(tmp_path: Path, extra_args: list[str] | None = None) -> dict:
+def _render_upgrade(tmp_path: Path, extra_args: list[str] | None = None) -> list[dict]:
     staged = stage_tools_chart_without_dependencies(tmp_path)
-    docs = render_helm_template(
+    return render_helm_template(
         "secdash",
         staged,
         TOOLS_VALUE_FILES,
         extra_args=["--is-upgrade", "--set", "dags.sha=testsha", *(extra_args or [])],
     )
+
+
+def _dags_copy_container(docs: list[dict]) -> dict:
     jobs = [
         doc
         for doc in docs
@@ -96,15 +101,31 @@ def _render_dags_copy_container(tmp_path: Path, extra_args: list[str] | None = N
 
 
 def test_helm_tools_renders_org_rsync_image(tmp_path: Path):
-    container = _render_dags_copy_container(tmp_path)
-    image = container["image"]
-    assert image.startswith("ghcr.io/bcgov/pltsvc-tools-rsync:")
-    assert not image.endswith(":latest")
+    container = _dags_copy_container(_render_upgrade(tmp_path))
+    dockerfile_hash = hashlib.sha256(RSYNC_DOCKERFILE.read_bytes()).hexdigest()
+    assert container["image"] == f"ghcr.io/bcgov/pltsvc-tools-rsync:dockerfile-{dockerfile_hash}"
     assert container["imagePullPolicy"] == "IfNotPresent"
 
 
+def test_upgrade_mounts_the_bundled_dags_and_propagates_rsync_exit_status(tmp_path: Path):
+    docs = _render_upgrade(tmp_path)
+    container = _dags_copy_container(docs)
+    assert container["command"] == ["rsync"]
+    assert container["args"][-2:] == ["/newdags/", "/dags"]
+    config = next(d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "secdash-airflow-dags")
+    mounts = {m["mountPath"]: m for m in container["volumeMounts"]}
+    assert not mounts["/dags"].get("readOnly")
+    for path in (HELM_TOOLS_DIR / "dags").glob("*"):
+        if path.suffix not in {".py", ".html"}:
+            continue
+        assert config["data"][path.name] == path.read_text(encoding="utf-8")
+        mount = mounts[f"/newdags/{path.name}"]
+        assert mount["readOnly"] is True
+        assert mount["subPath"] == path.name
+
+
 def test_helm_tools_renders_rsync_image_digest(tmp_path: Path):
-    container = _render_dags_copy_container(
+    docs = _render_upgrade(
         tmp_path,
         extra_args=[
             "--set",
@@ -113,5 +134,6 @@ def test_helm_tools_renders_rsync_image_digest(tmp_path: Path):
             "dags.rsyncImage.pullPolicy=Always",
         ],
     )
+    container = _dags_copy_container(docs)
     assert container["image"] == f"ghcr.io/bcgov/pltsvc-tools-rsync@{SAMPLE_DIGEST}"
     assert container["imagePullPolicy"] == "Always"

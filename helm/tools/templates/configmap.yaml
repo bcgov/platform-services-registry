@@ -1,4 +1,4 @@
-{{- if and .Values.airflow.enabled (gt .Release.Revision 1)}}
+{{- if and .Values.airflow.enabled (or (gt .Release.Revision 1) .Release.IsUpgrade) }}
 apiVersion: v1
 kind: ConfigMap
 metadata:

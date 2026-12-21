@@ -26,6 +26,7 @@ def stage_tools_chart_without_dependencies(tmp_path: Path) -> Path:
     chart_meta.pop("dependencies", None)
     (staged / "Chart.yaml").write_text(yaml.safe_dump(chart_meta, sort_keys=False), encoding="utf-8")
     shutil.copytree(HELM_TOOLS_DIR / "templates", staged / "templates")
+    shutil.copytree(HELM_TOOLS_DIR / "dags", staged / "dags", ignore=shutil.ignore_patterns("__pycache__"))
     return staged
 
 

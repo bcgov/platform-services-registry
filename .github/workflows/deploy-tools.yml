@@ -26,6 +26,26 @@ jobs:
     - uses: hmarr/debug-action@f7318c783045ac39ed9bb497e22ce835fdafbfe6
     - uses: actions/checkout@0c366fd6a839edf440554fa01a7085ccba70ac98
 
+    - name: Resolve the DAG sync image before upgrading
+      timeout-minutes: 8
+      working-directory: ./helm/tools
+      env:
+        NAMESPACE: ${{ vars.OPENSHIFT_NAMESPACE }}
+      run: |
+        set -euo pipefail
+        # The tools build can run concurrently with the first deployment of a new tag.
+        image=$(yq ea '. as $item ireduce ({}; . * $item) | select(.airflow.enabled) | .dags.rsyncImage |
+          select(.digest == "") | .registry + "/" + .repository + ":" + .tag' values.yaml "values-$NAMESPACE.yaml")
+        if [[ -z "$image" ]]; then
+          exit 0  # Airflow is disabled or Helm already has an explicit digest.
+        fi
+        until digest=$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}'); do
+          echo "Waiting for $image to be published"
+          sleep 15
+        done
+        [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+        echo "RSYNC_IMAGE_DIGEST=$digest" >> "$GITHUB_ENV"
+
     - name: Setup Helm
       uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
       with:

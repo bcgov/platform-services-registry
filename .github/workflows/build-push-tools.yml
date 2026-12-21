@@ -142,6 +142,10 @@ jobs:
     - uses: hmarr/debug-action@f7318c783045ac39ed9bb497e22ce835fdafbfe6
     - uses: actions/checkout@0c366fd6a839edf440554fa01a7085ccba70ac98
 
+    - name: Compute rsync Dockerfile tag
+      id: rsync
+      run: echo "tag=dockerfile-$(sha256sum tools/rsync/Dockerfile | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
     - name: Build and Push
       uses: egose/actions/docker-build-push@9a09f2377dc8c8b8f8cfacc5f695448999670434
       with:
@@ -153,3 +157,4 @@ jobs:
         docker-file: tools/rsync/Dockerfile
         metadata-tags: |
           type=sha,format=long,prefix=,suffix=
+          type=raw,value=${{ steps.rsync.outputs.tag }},enable={{is_default_branch}}

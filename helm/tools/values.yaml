@@ -30,15 +30,14 @@ dags:
   sha:
   # Built and published by .github/workflows/build-push-tools.yml (build-push-rsync)
   # See https://github.com/bcgov/platform-services-registry/pkgs/container/pltsvc-tools-rsync
-  # Update tag (or set an immutable sha256 digest) to a published build before deploying.
+  # The main branch publishes dockerfile-<sha256 of tools/rsync/Dockerfile> alongside the commit tag.
   rsyncImage:
     registry: ghcr.io
     repository: bcgov/pltsvc-tools-rsync
-    tag: "0.1.0"
+    tag: "dockerfile-6576f9378003854dfacc8564bd582e185f3fd981c220086691b5aee68e49b3f5"
     digest: ""
     pullPolicy: IfNotPresent
-  # The following configurations will be populated dynamically by the Makefile
-  # based on the DAG filenames in the dag directory.
+  # Optional override for the per-file mounts generated from the bundled DAGs.
   volumeMounts: []
 
 # See https://github.com/apache/airflow/blob/main/chart/values.yaml

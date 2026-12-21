@@ -19,11 +19,8 @@ spec:
         - name: {{ include "main.fullname" . }}-airflow-dags-copy
           image: {{ .Values.dags.rsyncImage.registry }}/{{ .Values.dags.rsyncImage.repository }}{{- if .Values.dags.rsyncImage.digest }}@{{ .Values.dags.rsyncImage.digest }}{{- else }}:{{ .Values.dags.rsyncImage.tag }}{{- end }}
           imagePullPolicy: {{ .Values.dags.rsyncImage.pullPolicy | default "IfNotPresent" }}
-          command: [/bin/sh, -c]
-          args:
-            - |
-              rsync --verbose --archive --omit-dir-times --no-perms --delete --exclude=__pycache__ "/newdags/" "/dags"
-              ls -al /dags
+          command: [rsync]
+          args: [--verbose, --archive, --omit-dir-times, --no-perms, --delete, --exclude=__pycache__, /newdags/, /dags]
           resources:
             limits:
               cpu: 100m
@@ -33,12 +30,22 @@ spec:
               memory: 64Mi
           env:
             - name: DAGS_SHA
-              value: {{ .Values.dags.sha }}
+              value: {{ .Values.dags.sha | default "" | quote }}
           volumeMounts:
             - name: secdash-airflow-dags
               mountPath: /dags
             {{- if .Values.dags.volumeMounts }}
               {{- toYaml .Values.dags.volumeMounts | nindent 12 }}
+            {{- else }}
+            {{- /* Mount individual files so rsync copies contents, not ConfigMap symlinks. */}}
+            {{- range $path, $_ := .Files.Glob "dags/*" }}
+            {{- if not (hasPrefix "." (base $path)) }}
+            - name: secdash-airflow-dags-copy
+              mountPath: {{ printf "/newdags/%s" (base $path) | quote }}
+              subPath: {{ base $path | quote }}
+              readOnly: true
+            {{- end }}
+            {{- end }}
             {{- end }}
       volumes:
         - name: secdash-airflow-dags-copy
