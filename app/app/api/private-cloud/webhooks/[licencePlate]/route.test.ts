@@ -1,4 +1,4 @@
-import { expect } from '@jest/globals';
+import { expect, jest } from '@jest/globals';
 import { GlobalRole } from '@/constants';
 import prisma from '@/core/prisma';
 import { createSamplePrivateCloudProductData } from '@/helpers/mock-resources';
@@ -231,6 +231,48 @@ describe('Private Cloud Product Webhooks - Authorization (SEC-08)', () => {
         where: { licencePlate },
         data: { status: ProjectStatus.ACTIVE },
       });
+    }
+  });
+
+  it('avoids scanning all accessible products and avoids duplicate product lookups on single-plate requests', async () => {
+    const productFindManySpy = jest.spyOn(prisma.privateCloudProduct, 'findMany');
+    const productFindUniqueSpy = jest.spyOn(prisma.privateCloudProduct, 'findUnique');
+    const webhookFindUniqueSpy = jest.spyOn(prisma.privateCloudProductWebhook, 'findUnique');
+    const webhookUpsertSpy = jest.spyOn(prisma.privateCloudProductWebhook, 'upsert');
+
+    try {
+      await mockSessionByIdirGuid(PO.idirGuid);
+      const getRes = await getPrivateCloudProductWebhook(licencePlate);
+      expect(getRes.status).toBe(200);
+      expect(productFindManySpy).not.toHaveBeenCalled();
+      expect(productFindUniqueSpy).toHaveBeenCalledTimes(1);
+      expect(webhookFindUniqueSpy).toHaveBeenCalledTimes(1);
+
+      productFindManySpy.mockClear();
+      productFindUniqueSpy.mockClear();
+      webhookUpsertSpy.mockClear();
+
+      const putRes = await upsertPrivateCloudProductWebhook(licencePlate, {
+        url: 'https://example.com/single-lookup-hook',
+      });
+      expect(putRes.status).toBe(200);
+      expect(productFindManySpy).not.toHaveBeenCalled();
+      expect(productFindUniqueSpy).toHaveBeenCalledTimes(1);
+      expect(webhookUpsertSpy).toHaveBeenCalledTimes(1);
+
+      productFindManySpy.mockClear();
+      productFindUniqueSpy.mockClear();
+
+      const ownerSession = await generateTestSession(PO.idirGuid);
+      expect(ownerSession).not.toBeNull();
+      const directGet = await models.privateCloudProductWebhook.get({ where: { licencePlate } }, ownerSession!);
+      expect(directGet.data?.url).toBe('https://example.com/single-lookup-hook');
+      expect(productFindManySpy).not.toHaveBeenCalled();
+    } finally {
+      productFindManySpy.mockRestore();
+      productFindUniqueSpy.mockRestore();
+      webhookFindUniqueSpy.mockRestore();
+      webhookUpsertSpy.mockRestore();
     }
   });
 });

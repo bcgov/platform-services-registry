@@ -6,8 +6,8 @@ export async function genBaseFilter<
     OR?: T[];
     NOT?: T | T[];
   },
->(where: T, baseFilterFn: (sessoin: Session) => Promise<T | boolean>, sessoin: Session) {
-  const baseFilter: T | boolean = await baseFilterFn(sessoin);
+>(where: T, baseFilterFn: (session: Session, where?: T) => Promise<T | boolean>, session: Session) {
+  const baseFilter: T | boolean = await baseFilterFn(session, where);
 
   if (baseFilter === true) {
     return where;
