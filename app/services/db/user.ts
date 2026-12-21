@@ -599,7 +599,7 @@ function extractRawObjectId(rawId: unknown) {
   return typeof id === 'string' && /^[a-f0-9]{24}$/i.test(id) ? id : null;
 }
 
-async function processIncompleteUser(id: string, outcome: Outcome) {
+function processIncompleteUser(id: string, outcome: Outcome) {
   // Recheck in the write transaction, including on fallback. A concurrent repair must never be overwritten.
   return prisma.$transaction(async (tx) => {
     const matches = await tx.user.findRaw({
