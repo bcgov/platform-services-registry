@@ -37,8 +37,8 @@ spec:
       serviceAccountName: {{ .Values.backup.serviceAccountName | default .Values.serviceAccountName | default .Values.global.serviceAccountName }}
       containers:
       - name: backup-job
-        image: {{ include "main.backupImage" . | quote }}
-        imagePullPolicy: {{ .Values.backup.image.pullPolicy | default "IfNotPresent" }}
+        image: ghcr.io/egose/database-tools:0.11.1@sha256:d013d4eea5db0e3b046968273a181d9b399dafd859fdca4fe4bb0db14e14caa2
+        imagePullPolicy: IfNotPresent
         command: [/bin/sh, -c]
         args:
         - |

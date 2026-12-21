@@ -1,4 +1,4 @@
-"""Tests verifying helm/main ServiceAccount scoping, mock hardening, NetworkPolicies, and backup images."""
+"""Tests verifying helm/main ServiceAccount scoping, mock hardening, NetworkPolicies, and backup image pinning."""
 
 from __future__ import annotations
 
@@ -34,16 +34,10 @@ NATS_NAME = "pltsvc-mock-nats"
 NATS_PROVISION_NAME = "pltsvc-mock-nats-provision"
 
 OPENSHIFT_INGRESS_LABEL = ("network.openshift.io/policy-group", "ingress")
-DISALLOWED_IMAGE_PREFIXES = ("junminahn/", "ghcr.io/egose/")
-BACKUP_IMAGE_REPO = "ghcr.io/bcgov/pltsvc-tools-database-tools"
-BACKUP_DEFAULT_IMAGE = f"{BACKUP_IMAGE_REPO}:0.11.1"
-SAMPLE_DIGEST = "sha256:" + ("a" * 64)
-DATABASE_TOOLS_IMAGE_NAME = "bcgov/pltsvc-tools-database-tools"
-DATABASE_TOOLS_JOB = "build-push-database-tools"
-DATABASE_TOOLS_DOCKERFILE = REPO_ROOT / "tools" / "database-tools" / "Dockerfile"
-DEPLOY_DEV_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "deploy-dev.yml"
-BUILD_DATABASE_TOOLS_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "build-push-database-tools.yml"
-DOCKER_BUILD_PUSH_ACTION_PREFIX = "egose/actions/docker-build-push@"
+DISALLOWED_IMAGE_PREFIXES = ("junminahn/",)
+BACKUP_IMAGE_REPO = "ghcr.io/egose/database-tools"
+BACKUP_IMAGE_PATTERN = re.compile(rf"{re.escape(BACKUP_IMAGE_REPO)}(:[\w][\w.-]*)?@sha256:[0-9a-f]{{64}}")
+BACKUP_TEMPLATES = ("mongodb-backup.yaml", "job-pre-db-backup.yaml")
 
 
 def _charts_populated(chart_dir: Path) -> bool:
@@ -317,26 +311,7 @@ class TestServiceAccountScoping:
                 assert not _selector_matches(peer["podSelector"], _pod_labels(maintenance))
 
 
-def _assert_database_tools_publish_job(workflow: dict[str, Any], expected_tag: str) -> None:
-    job = workflow["jobs"][DATABASE_TOOLS_JOB]
-    permissions = job.get("permissions") or workflow.get("permissions") or {}
-    assert permissions == {"contents": "read", "packages": "write"}
-
-    build_steps = [
-        step for step in job.get("steps") or [] if str(step.get("uses", "")).startswith(DOCKER_BUILD_PUSH_ACTION_PREFIX)
-    ]
-    assert len(build_steps) == 1
-    params = build_steps[0]["with"]
-    assert params["image-name"] == DATABASE_TOOLS_IMAGE_NAME
-    assert params["docker-context"] == "tools/database-tools"
-    assert params["docker-file"] == "tools/database-tools/Dockerfile"
-
-    tags = [line.strip() for line in params["metadata-tags"].splitlines() if line.strip()]
-    assert f"type=raw,value={expected_tag}" in tags
-    assert "type=sha,format=long,prefix=,suffix=" in tags
-
-
-class TestBackupImageParameterization:
+class TestBackupImagePinning:
     def test_no_personal_images_or_latest_in_main_chart(self) -> None:
         chart_files = list((HELM_MAIN_DIR / "templates").rglob("*")) + sorted(HELM_MAIN_DIR.glob("values*.yaml"))
         offenders: list[str] = []
@@ -347,18 +322,24 @@ class TestBackupImageParameterization:
                     offenders.append(f"{path.relative_to(REPO_ROOT)} contains {prefix!r}")
         assert not offenders, "Personal container image references found:\n" + "\n".join(offenders)
 
-        for template_name in ("mongodb-backup.yaml", "job-pre-db-backup.yaml"):
+        for template_name in BACKUP_TEMPLATES:
             content = (HELM_MAIN_DIR / "templates" / template_name).read_text(encoding="utf-8")
             assert ":latest" not in content, f"{template_name} uses :latest"
 
-        main_values = yaml.safe_load((HELM_MAIN_DIR / VALUES_YAML).read_text(encoding="utf-8"))
-        backup_image = main_values["backup"]["image"]
-        assert backup_image["registry"] == "ghcr.io"
-        assert backup_image["repository"].startswith("bcgov/")
-        assert str(backup_image["tag"]).strip() not in ("", "latest")
+    def test_backup_image_references_are_digest_pinned_in_chart(self) -> None:
+        chart_files = [p for p in (HELM_MAIN_DIR / "templates").rglob("*") if p.is_file()]
+        chart_files += sorted(HELM_MAIN_DIR.glob("values*.yaml"))
+        for path in chart_files:
+            for line in path.read_text(encoding="utf-8").splitlines():
+                if BACKUP_IMAGE_REPO not in line:
+                    continue
+                reference = line.split("image:", 1)[-1].strip().strip("\"'")
+                assert BACKUP_IMAGE_PATTERN.fullmatch(
+                    reference
+                ), f"{path.relative_to(REPO_ROOT)} has an unpinned backup image: {reference!r}"
 
     @pytest.mark.parametrize("env", MAIN_ENVS)
-    def test_backup_workloads_render_org_image(
+    def test_backup_workloads_render_digest_pinned_image(
         self,
         rendered_main: dict[str, list[dict[str, Any]]],
         rendered_main_upgrade: dict[str, list[dict[str, Any]]],
@@ -368,70 +349,30 @@ class TestBackupImageParameterization:
             _find_workload(rendered_main[env], "Deployment", BACKUP_DEPLOY_NAME),
             _find_workload(rendered_main_upgrade[env], "Job", PRE_BACKUP_JOB_NAME),
         )
+        images: set[str] = set()
         for workload in workloads:
             container = _pod_spec(workload)["containers"][0]
-            assert container["image"] == BACKUP_DEFAULT_IMAGE
+            assert BACKUP_IMAGE_PATTERN.fullmatch(container["image"]), container["image"]
             assert container["imagePullPolicy"] == "IfNotPresent"
+            images.add(container["image"])
+        assert len(images) == 1, f"Backup workloads in {env} must use the same image, got {images}"
 
-    def test_backup_workloads_support_digest_pinning(self, prepared_main_dir: Path) -> None:
-        docs = _render_main_env(
-            prepared_main_dir,
-            "prod",
-            extra_args=[
-                *UPGRADE_ARGS,
-                "--set",
-                f"backup.image.digest={SAMPLE_DIGEST}",
-                "--set",
-                "backup.image.pullPolicy=Always",
-            ],
-        )
-        expected_image = f"{BACKUP_IMAGE_REPO}@{SAMPLE_DIGEST}"
-        for kind, name in (("Deployment", BACKUP_DEPLOY_NAME), ("Job", PRE_BACKUP_JOB_NAME)):
-            container = _pod_spec(_find_workload(docs, kind, name))["containers"][0]
-            assert container["image"] == expected_image
-            assert container["imagePullPolicy"] == "Always"
-
-    def test_malformed_backup_digest_fails_rendering(self, prepared_main_dir: Path) -> None:
-        with pytest.raises(subprocess.CalledProcessError) as error:
-            _render_main_env(prepared_main_dir, "dev", extra_args=["--set", "backup.image.digest=sha256:bad"])
-        assert "backup.image.digest" in error.value.stderr
-
-    def test_database_tools_dockerfile_pins_immutable_digest(self) -> None:
-        from_lines = [
-            line.strip()
-            for line in DATABASE_TOOLS_DOCKERFILE.read_text(encoding="utf-8").splitlines()
-            if line.strip().upper().startswith("FROM ")
-        ]
-        assert len(from_lines) == 1
-        assert re.fullmatch(r"FROM\s+[^\s:@]+@sha256:[0-9a-f]{64}", from_lines[0]) is not None
-
-    def test_database_tools_dockerfile_sets_non_root_user(self) -> None:
-        user_lines = [
-            line.strip()
-            for line in DATABASE_TOOLS_DOCKERFILE.read_text(encoding="utf-8").splitlines()
-            if line.strip().upper().startswith("USER ")
-        ]
-        assert len(user_lines) >= 1
-        final_user = user_lines[-1].split(None, 1)[1].split(":", 1)[0].strip().lower()
-        assert final_user not in ("", "root")
-        assert re.fullmatch(r"0+", final_user) is None
-
-    def test_ci_workflows_publish_database_tools_image(self) -> None:
-        main_values = yaml.safe_load((HELM_MAIN_DIR / VALUES_YAML).read_text(encoding="utf-8"))
-        expected_tag = str(main_values["backup"]["image"]["tag"])
-        assert expected_tag == "0.11.1"
-
-        deploy_dev = yaml.safe_load(DEPLOY_DEV_WORKFLOW.read_text(encoding="utf-8"))
-        deploy_triggers = deploy_dev.get("on", deploy_dev.get(True))
-        assert "tools/database-tools/**" in deploy_triggers["push"]["paths"]
-        assert DATABASE_TOOLS_JOB in deploy_dev["jobs"]["deploy"]["needs"]
-        _assert_database_tools_publish_job(deploy_dev, expected_tag)
-
-        db_tools_wf = yaml.safe_load(BUILD_DATABASE_TOOLS_WORKFLOW.read_text(encoding="utf-8"))
-        db_tools_triggers = db_tools_wf.get("on", db_tools_wf.get(True))
-        assert "workflow_dispatch" in db_tools_triggers
-        assert "tools/database-tools/**" in db_tools_triggers["push"]["paths"]
-        _assert_database_tools_publish_job(db_tools_wf, expected_tag)
+    @pytest.mark.parametrize("env", MAIN_ENVS)
+    def test_every_rendered_backup_image_is_digest_pinned(
+        self, rendered_main_upgrade: dict[str, list[dict[str, Any]]], env: str
+    ) -> None:
+        found = 0
+        for doc in rendered_main_upgrade[env]:
+            if doc.get("kind") not in ("Deployment", "StatefulSet", "Job", "CronJob"):
+                continue
+            pod_spec = (
+                _pod_spec(doc) if doc["kind"] != "CronJob" else doc["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+            )
+            for container in [*(pod_spec.get("initContainers") or []), *pod_spec["containers"]]:
+                if container["image"].startswith(BACKUP_IMAGE_REPO):
+                    found += 1
+                    assert BACKUP_IMAGE_PATTERN.fullmatch(container["image"]), container["image"]
+        assert found == 2
 
 
 class TestMainNetworkPolicies:

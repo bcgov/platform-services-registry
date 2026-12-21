@@ -60,17 +60,3 @@ Create the name of the service account to use
 {{- default "default" .Values.serviceAccount.name }}
 {{- end }}
 {{- end }}
-
-{{/* Both backup workloads must use the same image, with a digest taking precedence over the tag. */}}
-{{- define "main.backupImage" -}}
-{{- $image := .Values.backup.image -}}
-{{- $repository := printf "%s/%s" $image.registry $image.repository -}}
-{{- if $image.digest -}}
-{{- if not (regexMatch "^sha256:[a-f0-9]{64}$" $image.digest) -}}
-{{- fail "backup.image.digest must be sha256 followed by a colon and 64 lowercase hexadecimal characters" -}}
-{{- end -}}
-{{- printf "%s@%s" $repository $image.digest -}}
-{{- else -}}
-{{- printf "%s:%v" $repository (required "backup.image.tag is required without a digest" $image.tag) -}}
-{{- end -}}
-{{- end }}
