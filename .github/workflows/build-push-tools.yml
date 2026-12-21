@@ -130,31 +130,3 @@ jobs:
         docker-file: tools/sonarscan/Dockerfile
         metadata-tags: |
           type=sha,format=long,prefix=,suffix=
-
-  build-push-rsync:
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      packages: write
-
-    steps:
-    - uses: hmarr/debug-action@f7318c783045ac39ed9bb497e22ce835fdafbfe6
-    - uses: actions/checkout@0c366fd6a839edf440554fa01a7085ccba70ac98
-
-    - name: Compute rsync Dockerfile tag
-      id: rsync
-      run: echo "tag=dockerfile-$(sha256sum tools/rsync/Dockerfile | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-
-    - name: Build and Push
-      uses: egose/actions/docker-build-push@9a09f2377dc8c8b8f8cfacc5f695448999670434
-      with:
-        registry-url: ${{ env.GITHUB_REGISTRY }}
-        registry-username: ${{ github.actor }}
-        registry-password: ${{ secrets.GITHUB_TOKEN }}
-        image-name: bcgov/pltsvc-tools-rsync
-        docker-context: tools/rsync
-        docker-file: tools/rsync/Dockerfile
-        metadata-tags: |
-          type=sha,format=long,prefix=,suffix=
-          type=raw,value=${{ steps.rsync.outputs.tag }},enable={{is_default_branch}}

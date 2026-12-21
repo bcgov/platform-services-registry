@@ -17,8 +17,7 @@ spec:
     spec:
       containers:
         - name: {{ include "main.fullname" . }}-airflow-dags-copy
-          image: {{ .Values.dags.rsyncImage.registry }}/{{ .Values.dags.rsyncImage.repository }}{{- if .Values.dags.rsyncImage.digest }}@{{ .Values.dags.rsyncImage.digest }}{{- else }}:{{ .Values.dags.rsyncImage.tag }}{{- end }}
-          imagePullPolicy: {{ .Values.dags.rsyncImage.pullPolicy | default "IfNotPresent" }}
+          image: junminahn/rsync@sha256:e77e993ded668aa3abfb5f8010e51ea84d060ad02d96706f7308a9d2d5edf88e
           command: [rsync]
           args: [--verbose, --archive, --omit-dir-times, --no-perms, --delete, --exclude=__pycache__, /newdags/, /dags]
           resources:

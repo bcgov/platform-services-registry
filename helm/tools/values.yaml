@@ -28,15 +28,6 @@ fullnameOverride: secdash
 
 dags:
   sha:
-  # Built and published by .github/workflows/build-push-tools.yml (build-push-rsync)
-  # See https://github.com/bcgov/platform-services-registry/pkgs/container/pltsvc-tools-rsync
-  # The main branch publishes dockerfile-<sha256 of tools/rsync/Dockerfile> alongside the commit tag.
-  rsyncImage:
-    registry: ghcr.io
-    repository: bcgov/pltsvc-tools-rsync
-    tag: "dockerfile-6576f9378003854dfacc8564bd582e185f3fd981c220086691b5aee68e49b3f5"
-    digest: ""
-    pullPolicy: IfNotPresent
   # Optional override for the per-file mounts generated from the bundled DAGs.
   volumeMounts: []
 

@@ -9,7 +9,6 @@ HELM_TIMEOUT ?= 40m
 POSTGRES_IMAGE_REGISTRY ?= docker.io
 POSTGRES_IMAGE_REPOSITORY ?= bitnami/postgresql
 POSTGRES_IMAGE_DIGEST ?=
-RSYNC_IMAGE_DIGEST ?=
 
 ifndef NAMESPACE
 $(error NAMESPACE is not set)
@@ -37,7 +36,6 @@ define arguments
 	--set sonarqube.initContainers.securityContext.runAsUser="${UID}" \
 	--set sonarqube.initContainers.securityContext.runAsGroup="0" \
 	--set dags.sha="${SHA}" \
-	$(if $(RSYNC_IMAGE_DIGEST),--set-string dags.rsyncImage.digest="$(RSYNC_IMAGE_DIGEST)",) \
 	$(if $(POSTGRES_IMAGE_DIGEST),\
 	  --set postgresql.image.registry="$(POSTGRES_IMAGE_REGISTRY)" \
 	  --set postgresql.image.repository="$(POSTGRES_IMAGE_REPOSITORY)" \
