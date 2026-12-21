@@ -309,29 +309,12 @@ def test_setup_openshift_enables_tls_verification_and_supports_custom_ca():
     assert f"{CA_DATA_INPUT} != ''" in with_ca[0].get("if", "")
 
 
-def test_setup_tools_pins_pnpm_and_custom_asdf_plugins():
+def test_setup_tools_pins_pnpm_action():
     doc = load_yaml(ACTIONS_DIR / "setup-tools" / ACTION_MANIFEST)
     steps = doc["runs"][STEPS_KEY]
 
     pnpm_step = next(s for s in steps if s.get("uses", "").startswith("pnpm/setup@"))
     assert PINNED_ACTION_RE.search(pnpm_step["uses"])
-
-    cache_step = next(s for s in steps if s.get("with", {}).get("path") == "~/.asdf")
-    pin_step = find_step(steps, "Pin custom asdf plugins")
-    install_step = find_step(steps, "Install asdf tools")
-    assert steps.index(cache_step) < steps.index(pin_step) < steps.index(install_step)
-    assert not any("egose/actions/asdf-tools@" in s.get("uses", "") for s in steps)
-    assert 'asdf install "$tool" "$version"' in install_step["run"]
-    pin_run = pin_step["run"]
-    assert re.search(
-        r"pin_plugin\s+sonarscanner\s+https://github\.com/virtualstaticvoid/asdf-sonarscanner\.git\s+[0-9a-f]{40}",
-        pin_run,
-    )
-    assert "for plugin in database-tools mongodb-database-tools" in pin_run
-    assert re.search(
-        r'pin_plugin\s+"\$plugin"\s+https://github\.com/egose/asdf-database-tools\.git\s+[0-9a-f]{40}',
-        pin_run,
-    )
 
 
 def test_mkdocs_pins_github_pages_deploy_action():

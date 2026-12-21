@@ -11,62 +11,12 @@ runs:
       mv .tool-versions.tmp .tool-versions
     shell: bash
 
-  # Restore the existing asdf-tools cache before replacing its plugin checkouts.
-  - name: Cache asdf tools
-    uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7
+  - name: Setup Tools
+    uses: egose/actions/asdf-tools@0e43440beeb97fe9057856ef1de9e970d0b67b77 # v0.34.0
     with:
-      path: ~/.asdf
-      key: asdf-${{ runner.os }}-${{ runner.arch }}-v0.20.0-${{ hashFiles('.tool-versions') }}
-      restore-keys: |
-        asdf-${{ runner.os }}-${{ runner.arch }}-v0.20.0-
-
-  - name: Pin custom asdf plugins
-    run: |
-      set -euo pipefail
-      ASDF_DIR="${ASDF_DATA_DIR:-$HOME/.asdf}"
-      mkdir -p "$ASDF_DIR/plugins"
-
-      pin_plugin() {
-        local name="$1"
-        local url="$2"
-        local sha="$3"
-        local dir="$ASDF_DIR/plugins/$name"
-        # Do not reuse cached remotes, hooks or untracked plugin scripts.
-        rm -rf -- "$dir"
-        git init -q "$dir"
-        git -C "$dir" remote add origin "$url"
-        git -C "$dir" fetch -q --depth=1 origin "$sha"
-        git -C "$dir" -c advice.detachedHead=false checkout -q --force "$sha"
-        actual="$(git -C "$dir" rev-parse HEAD)"
-        if [ "$actual" != "$sha" ]; then
-          echo "Error: plugin $name HEAD ($actual) does not match expected commit $sha" >&2
-          exit 1
-        fi
-      }
-
-      pin_plugin sonarscanner https://github.com/virtualstaticvoid/asdf-sonarscanner.git f9c5bceabeb127ec48c2f4fd0344b0b6862772c1
-      for plugin in database-tools mongodb-database-tools; do
-        pin_plugin "$plugin" https://github.com/egose/asdf-database-tools.git 4964198f810435582b443dcec8e691b5b5d4881d
-      done
-    shell: bash
-
-  - name: Install asdf
-    uses: egose/actions/asdf-install@0e43440beeb97fe9057856ef1de9e970d0b67b77 # v0.34.0
-    with:
-      version: v0.20.0
-
-  - name: Install asdf tools
-    run: |
-      set -euo pipefail
-      while read -r tool version; do
-        [[ -z "$tool" || "$tool" == '#'* ]] && continue
-        if [[ ! -d "${ASDF_DATA_DIR:-$HOME/.asdf}/plugins/$tool" ]]; then
-          asdf plugin add "$tool"
-        fi
-        asdf install "$tool" "$version"
-        asdf reshim "$tool"
-      done < .tool-versions
-    shell: bash
+      plugins: |
+        sonarscanner=https://github.com/virtualstaticvoid/asdf-sonarscanner.git
+        database-tools=https://github.com/egose/asdf-database-tools.git
 
   - name: Restore tool versions
     run: mv .tool-versions.ci .tool-versions
