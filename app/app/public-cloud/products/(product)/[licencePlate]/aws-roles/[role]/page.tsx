@@ -1,9 +1,9 @@
 'use client';
 
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams, useParams, usePathname } from 'next/navigation';
-import { useEffect, useState } from 'react';
-import { User } from '@/app/api/public-cloud/aws-roles/helpers';
+import { useState } from 'react';
+import type { User } from '@/app/api/public-cloud/aws-roles/helpers';
 import EmptyBody from '@/components/EmptyUsersList';
 import MailLink from '@/components/generic/button/MailLink';
 import AddUserModal from '@/components/modal/AddUser';
@@ -14,6 +14,8 @@ import TableBodyAWSRoles from '@/components/table/TableBodyAWSRoles';
 import UserAWSRolesTableTop from '@/components/table/TableTopUserAWSRoles';
 import { publicCloudTeamEmail } from '@/constants';
 import { getUsersPaginatedList, addUser, deleteUser, getRolesNames } from '@/services/backend/aws-roles';
+import { usePublicProductState } from '@/states/global';
+import type { AppUser } from '@/types/user';
 import { capitalizeFirstLetter } from '@/utils/js';
 
 const pathParamRoleToRole = (pathRole: string): string => {
@@ -22,7 +24,8 @@ const pathParamRoleToRole = (pathRole: string): string => {
 };
 
 export default function ProductAWSRoles() {
-  let rows: Record<string, User>[] = [];
+  const [, product] = usePublicProductState();
+  const queryClient = useQueryClient();
   const pathName = usePathname();
   const searchParams = useSearchParams();
   const params = useParams();
@@ -32,80 +35,46 @@ export default function ProductAWSRoles() {
   const pageSize = searchParams.get('pageSize') || '5';
   const searchTerm = searchParams.get('search') || '';
   const [openAddUser, setOpenAddUser] = useState<boolean>(false);
-  const [userPrincipalName, setUserPrincipalName] = useState('');
-  const [userEmail, setUserEmail] = useState('');
-  const [openDeleteUser, setOpenDeleteUser] = useState<boolean>(false);
-  const [userId, setUserId] = useState('');
-  const [deletePerson, setDeletePerson] = useState<User>({
-    id: '',
-    firstName: '',
-    lastName: '',
-    email: '',
-  });
+  const [deletePerson, setDeletePerson] = useState<User | null>(null);
+  const [mutationError, setMutationError] = useState<Error | null>(null);
 
-  const [showErrorModal, setShowErrorModal] = useState(false);
-  const [errorMessage, setErrorMessage] = useState('');
+  const membersKey = ['aws-role-members', licencePlate, userRole];
   const {
     data: users,
-    refetch,
     isLoading: isUsersFetching,
     error: fetchingUsersError,
-  } = useQuery<any, Error>({
-    queryKey: ['currentPage', currentPage, 'pageSize', pageSize, 'licencePlate', licencePlate],
+  } = useQuery({
+    queryKey: [...membersKey, currentPage, pageSize, searchTerm],
     queryFn: () => getUsersPaginatedList(licencePlate, userRole, currentPage, pageSize, searchTerm),
     enabled: !!licencePlate,
   });
-
-  if (fetchingUsersError) {
-    setShowErrorModal(true);
-    setErrorMessage(String(fetchingUsersError));
-  }
-
-  const { data: userAdd, error: fetchingUserAddError } = useQuery<string, Error>({
-    queryKey: ['userEmail', userEmail],
-    queryFn: () => addUser(licencePlate, userPrincipalName, userEmail, users?.groupId),
-    enabled: !!licencePlate && !!userPrincipalName && !!users?.groupId,
-  });
-
-  if (fetchingUserAddError) {
-    setShowErrorModal(true);
-    setErrorMessage(String(fetchingUserAddError));
-  }
-
-  const { data: userDel, error: fetchingUserDelError } = useQuery<string, Error>({
-    queryKey: ['userId', userId],
-    queryFn: () => deleteUser(licencePlate, userId, users?.groupId),
-    enabled: !!licencePlate && !!userId && !!users?.groupId,
-  });
-
-  if (fetchingUserDelError) {
-    setShowErrorModal(true);
-    setErrorMessage(String(fetchingUserDelError));
-  }
-
-  if (users) {
-    rows = [...(users.users || [])];
-  }
-
-  useEffect(() => {
-    setTimeout(() => {
-      if (userAdd || userDel) refetch();
-    }, 700);
-  }, [userAdd, userDel, refetch]);
-
-  useEffect(() => {
-    refetch();
-  }, [searchTerm, refetch]);
 
   const {
     data: roles,
     isLoading: isRolesFetching,
     error: fetchingRolesError,
-  } = useQuery<any, Error>({
-    queryKey: ['licencePlate', licencePlate],
+  } = useQuery({
+    queryKey: ['aws-roles', licencePlate],
     queryFn: () => getRolesNames(licencePlate),
     enabled: !!licencePlate,
   });
+
+  const refreshMembers = () => queryClient.invalidateQueries({ queryKey: membersKey });
+  const add = useMutation({
+    mutationFn: ({ user, groupId }: { user: AppUser; groupId: string }) =>
+      addUser(licencePlate, user.upn, user.email, groupId),
+    onSuccess: refreshMembers,
+    onError: setMutationError,
+  });
+  const remove = useMutation({
+    mutationFn: ({ id, groupId }: { id: string; groupId: string }) => deleteUser(licencePlate, id, groupId),
+    onSuccess: refreshMembers,
+    onError: setMutationError,
+  });
+
+  if (fetchingUsersError || fetchingRolesError) {
+    return <p role="alert">Unable to load AWS role memberships.</p>;
+  }
 
   if (roles && roles.length === 0) {
     return (
@@ -116,9 +85,13 @@ export default function ProductAWSRoles() {
     );
   }
 
-  if (isRolesFetching || isUsersFetching) {
+  if (isRolesFetching || isUsersFetching || !users || !roles) {
     return null;
   }
+
+  const { users: rows, groupId, total } = users;
+  const canManage = !!groupId && product.currentProduct?._permissions.manageMembers;
+  const openAdd = canManage ? setOpenAddUser : undefined;
 
   return (
     <div className="w-full">
@@ -127,44 +100,38 @@ export default function ProductAWSRoles() {
           <UserAWSRolesTableTop
             title="Public Cloud Landing Zone - Manage Users"
             subtitle="User Access"
-            description="Assign roles to grant users access below"
-            setOpenAddUser={setOpenAddUser}
+            description={canManage ? 'Assign roles to grant users access below' : 'View users assigned to each role'}
+            setOpenAddUser={openAdd}
             roles={roles}
           />
         }
         tableBody={
           rows.length === 0 ? (
-            <EmptyBody userRole={userRole} setOpenAddUser={setOpenAddUser} />
+            <EmptyBody userRole={userRole} setOpenAddUser={openAdd} />
           ) : (
-            <TableBodyAWSRoles
-              rows={rows}
-              userRole={userRole}
-              setOpenDeleteUser={setOpenDeleteUser}
-              setDeletePerson={setDeletePerson}
-            />
+            <TableBodyAWSRoles rows={rows} userRole={userRole} onDelete={canManage ? setDeletePerson : undefined} />
           )
         }
         currentPage={+currentPage}
         pageSize={+pageSize}
-        total={users ? users?.total : 0}
+        total={total}
       />
-      <DeleteUserModal
-        open={openDeleteUser}
-        setOpen={setOpenDeleteUser}
-        setUserId={setUserId}
-        person={deletePerson}
-        userRole={userRole}
-      />
-      <AddUserModal
-        open={openAddUser}
-        setOpen={setOpenAddUser}
-        setUserPrincipalName={setUserPrincipalName}
-        setUserEmail={setUserEmail}
-      />
+      {canManage && deletePerson && (
+        <DeleteUserModal
+          open
+          setOpen={() => setDeletePerson(null)}
+          onDelete={(id) => remove.mutate({ id, groupId })}
+          person={deletePerson}
+          userRole={userRole}
+        />
+      )}
+      {canManage && (
+        <AddUserModal open={openAddUser} setOpen={setOpenAddUser} onAdd={(user) => add.mutate({ user, groupId })} />
+      )}
       <ErrorModal
-        open={showErrorModal}
-        setOpen={setShowErrorModal}
-        errorMessage={errorMessage}
+        open={!!mutationError}
+        setOpen={() => setMutationError(null)}
+        errorMessage={mutationError?.message ?? ''}
         redirectUrl={pathName}
       />
     </div>

@@ -4,7 +4,8 @@ import { DELETE as deleteUserHandler } from '@/app/api/public-cloud/aws-roles/de
 import { GET as getGroupRolesNamesHandler } from '@/app/api/public-cloud/aws-roles/getGroupRolesNames/route';
 import { GET as getUsersListHandler } from '@/app/api/public-cloud/aws-roles/getUsersList/route';
 import { kcAdminClient } from '@/app/api/public-cloud/aws-roles/helpers';
-import { GlobalRole } from '@/constants';
+import { AWS_ROLES_IDENTITY_PROVIDER } from '@/config';
+import { BCGOV_GUID_EXTENSION, GlobalRole } from '@/constants';
 import prisma from '@/core/prisma';
 import { createSamplePublicCloudProductData } from '@/helpers/mock-resources';
 import { mockNoRoleUsers } from '@/helpers/mock-users';
@@ -18,6 +19,7 @@ import {
 import { createPublicCloudProduct } from '@/services/api-test/public-cloud/products';
 import { makePublicCloudRequestDecision } from '@/services/api-test/public-cloud/requests';
 import { provisionPublicCloudProduct } from '@/services/api-test/v1/public-cloud';
+import { instance as msgraphAxios } from '@/services/msgraph/axios';
 
 const route = createRoute('/public-cloud/aws-roles');
 
@@ -81,6 +83,14 @@ function mockKeycloakGroups() {
     return [];
   });
 
+  jest.spyOn(msgraphAxios, 'get').mockResolvedValue({
+    data: { mail: 'new.user@gov.bc.ca', [BCGOV_GUID_EXTENSION]: 'NEWUSER', displayName: 'New User' },
+  });
+  jest
+    .spyOn(kcAdminClient.users, 'listFederatedIdentities')
+    .mockResolvedValue([
+      { identityProvider: AWS_ROLES_IDENTITY_PROVIDER, userId: `newuser@${AWS_ROLES_IDENTITY_PROVIDER}` },
+    ]);
   const findUsersSpy = jest.spyOn(kcAdminClient.users, 'find').mockResolvedValue([{ id: 'kc-target-user' }]);
   const addToGroupSpy = jest.spyOn(kcAdminClient.users, 'addToGroup').mockResolvedValue('');
   const delFromGroupSpy = jest.spyOn(kcAdminClient.users, 'delFromGroup').mockResolvedValue('');
@@ -235,6 +245,33 @@ describe('AWS Roles API Routes Access Control', () => {
       expect(res2.status).toBe(400);
       expect(res3.status).toBe(400);
       expect(res4.status).toBe(400);
+    });
+
+    it('rejects unsafe Keycloak user IDs before any group lookup', async () => {
+      await mockSessionByIdirGuid(PO_A.idirGuid);
+      mockKeycloakGroups();
+      for (const userId of ['.', '..', 'a/b', '%2e%2e']) {
+        const response = await route.delete(deleteUserHandler, '/deleteUser', {
+          queryParams: { licencePlate: plateA, userId, groupId: GROUP_A_ADMINS },
+        });
+        expect(response.status).toBe(400);
+      }
+      expect(kcAdminClient.auth).not.toHaveBeenCalled();
+    });
+
+    it('returns 400 for a directory email mismatch without granting membership', async () => {
+      await mockSessionByIdirGuid(PO_A.idirGuid);
+      const { addToGroupSpy } = mockKeycloakGroups();
+      const response = await route.put(addUserHandler, '/addUser', null, {
+        queryParams: {
+          licencePlate: plateA,
+          userPrincipalName: 'new.user@gov.bc.ca',
+          userEmail: 'other@gov.bc.ca',
+          groupId: GROUP_A_ADMINS,
+        },
+      });
+      expect(response.status).toBe(400);
+      expect(addToGroupSpy).not.toHaveBeenCalled();
     });
 
     it('returns 400 when userPrincipalName is malformed on addUser', async () => {

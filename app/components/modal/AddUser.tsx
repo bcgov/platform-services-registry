@@ -10,15 +10,14 @@ import { AppUser } from '@/types/user';
 interface Props {
   open: boolean;
   setOpen: React.Dispatch<React.SetStateAction<boolean>>;
-  setUserPrincipalName: React.Dispatch<React.SetStateAction<string>>;
-  setUserEmail: React.Dispatch<React.SetStateAction<string>>;
+  onAdd: (user: AppUser) => void;
 }
 
-export default function AddUserModal({ open, setOpen, setUserPrincipalName, setUserEmail }: Props) {
+export default function AddUserModal({ open, setOpen, onAdd }: Props) {
   const [query, setQuery] = useState<string>('');
   const [selected, setSelected] = useState<AppUser | null>(null);
 
-  const [confirm, setConfirm] = useState(false);
+  const confirm = !!selected;
 
   const {
     data: people,
@@ -27,18 +26,18 @@ export default function AddUserModal({ open, setOpen, setUserPrincipalName, setU
   } = useQuery<AppUser[], Error>({
     queryKey: ['people', query],
     queryFn: () => listUsersByEmail(query || ''),
-    enabled: !!query,
+    enabled: open && !!query && !selected,
   });
 
   const autocompleteOnChangeHandler = (value: AppUser | null) => {
-    if (value) {
-      setSelected(value);
-      setQuery(value.email);
-      setConfirm(true);
-    } else {
-      setSelected(null);
-      setConfirm(false);
-    }
+    setSelected(value);
+    if (value) setQuery(value.email);
+  };
+
+  const close = () => {
+    setSelected(null);
+    setQuery('');
+    setOpen(false);
   };
 
   const parseMinistry = (displayName: string): string => {
@@ -48,23 +47,14 @@ export default function AddUserModal({ open, setOpen, setUserPrincipalName, setU
 
   const handleAddUserBtn = () => {
     if (selected) {
-      setUserPrincipalName(selected.upn);
-      setUserEmail(selected.email);
+      onAdd(selected);
     }
-    setSelected(null);
-    setOpen(false);
+    close();
   };
 
   return (
     <Transition.Root show={open} as={Fragment}>
-      <Dialog
-        as="div"
-        className="relative z-10"
-        onClose={() => {
-          setOpen(false);
-          setConfirm(false);
-        }}
-      >
+      <Dialog as="div" className="relative z-10" onClose={close}>
         <Transition.Child
           as={Fragment}
           enter="ease-out duration-300"
@@ -105,7 +95,10 @@ export default function AddUserModal({ open, setOpen, setUserPrincipalName, setU
                       <Combobox.Input
                         autoComplete="xyz"
                         displayValue={(user: AppUser | null) => user?.email ?? ''}
-                        onChange={(event) => setQuery(event.target.value)}
+                        onChange={(event) => {
+                          setSelected(null);
+                          setQuery(event.target.value);
+                        }}
                         placeholder={'Enter email'}
                         value={query}
                         className="min-w-full"
@@ -176,10 +169,7 @@ export default function AddUserModal({ open, setOpen, setUserPrincipalName, setU
                   <button
                     type="button"
                     className="px-12 rounded-md bg-white tracking-[.2em] py-2.5 text-sm text-bcblue shadow-xs ring-1 ring-inset ring-bcblue hover:bg-gray-50 mr-4"
-                    onClick={() => {
-                      setOpen(false);
-                      setConfirm(false);
-                    }}
+                    onClick={close}
                   >
                     CANCEL
                   </button>

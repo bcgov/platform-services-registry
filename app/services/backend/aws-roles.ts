@@ -1,4 +1,4 @@
-import { tabName } from '@/app/api/public-cloud/aws-roles/helpers';
+import type { tabName, UsersTotal } from '@/app/api/public-cloud/aws-roles/helpers';
 import { instance } from './axios';
 
 export async function getUsersPaginatedList(
@@ -7,7 +7,7 @@ export async function getUsersPaginatedList(
   currentPage: string,
   pageSize: string,
   searchTerm: string,
-) {
+): Promise<UsersTotal> {
   const result = await instance
     .get('/public-cloud/aws-roles/getUsersList', {
       params: {

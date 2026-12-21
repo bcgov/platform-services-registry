@@ -12,7 +12,8 @@ import { models } from '@/services/db';
 
 const queryParamSchema = z.object({
   licencePlate: licencePlateSchema,
-  userId: z.string().min(1),
+  // Keycloak inserts this ID into the DELETE path. Reject URL dot segments and separators.
+  userId: z.string().regex(/^[a-z0-9_:-]+$/i),
   groupId: z.string().min(1),
 });
 

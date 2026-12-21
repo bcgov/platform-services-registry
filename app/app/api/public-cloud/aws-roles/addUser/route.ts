@@ -36,9 +36,8 @@ export const PUT = apiHandler(async ({ queryParams, session }) => {
     return BadRequestResponse('invalid group');
   }
 
-  const result = await addUserToGroupByEmail(userPrincipalName, userEmail, groupId);
+  const added = await addUserToGroupByEmail(userPrincipalName, userEmail, groupId);
 
-  return OkResponse({
-    data: result,
-  });
+  if (!added) return BadRequestResponse('Email does not match the selected directory user');
+  return OkResponse({});
 });
