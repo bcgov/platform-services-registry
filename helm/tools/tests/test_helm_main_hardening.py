@@ -405,6 +405,17 @@ class TestBackupImageParameterization:
         assert len(from_lines) == 1
         assert re.fullmatch(r"FROM\s+[^\s:@]+@sha256:[0-9a-f]{64}", from_lines[0]) is not None
 
+    def test_database_tools_dockerfile_sets_non_root_user(self) -> None:
+        user_lines = [
+            line.strip()
+            for line in DATABASE_TOOLS_DOCKERFILE.read_text(encoding="utf-8").splitlines()
+            if line.strip().upper().startswith("USER ")
+        ]
+        assert len(user_lines) >= 1
+        final_user = user_lines[-1].split(None, 1)[1].split(":", 1)[0].strip().lower()
+        assert final_user not in ("", "root")
+        assert re.fullmatch(r"0+", final_user) is None
+
     def test_ci_workflows_publish_database_tools_image(self) -> None:
         main_values = yaml.safe_load((HELM_MAIN_DIR / VALUES_YAML).read_text(encoding="utf-8"))
         expected_tag = str(main_values["backup"]["image"]["tag"])
