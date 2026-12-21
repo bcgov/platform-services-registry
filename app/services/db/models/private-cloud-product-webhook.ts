@@ -170,12 +170,25 @@ async function baseFilter(session: Session, where?: Prisma.PrivateCloudProductWe
   return filter;
 }
 
+function decorateWithPermissions<T extends PrivateCloudProductWebhookSimple | PrivateCloudProductWebhookDetail>(
+  doc: T,
+  permissions: PrivateCloudProductWebhookDecorate['_permissions'],
+): T & PrivateCloudProductWebhookDecorate {
+  return {
+    ...doc,
+    username: permissions.edit ? doc.username : null,
+    secret: null,
+    password: null,
+    hasSecret: Boolean(doc.secret),
+    hasPassword: Boolean(doc.password),
+    _permissions: permissions,
+  } as T & PrivateCloudProductWebhookDecorate;
+}
+
 async function decorate<T extends PrivateCloudProductWebhookSimple | PrivateCloudProductWebhookDetail>(
   doc: T,
   session: Session,
 ) {
-  const decoratedDoc = doc as T & PrivateCloudProductWebhookDecorate;
-
   const product = doc.licencePlate
     ? await prisma.privateCloudProduct.findUnique({
         where: { licencePlate: doc.licencePlate },
@@ -183,9 +196,9 @@ async function decorate<T extends PrivateCloudProductWebhookSimple | PrivateClou
       })
     : null;
 
-  decoratedDoc._permissions = getPrivateCloudProductWebhookPermissions(product, session);
+  const _permissions = getPrivateCloudProductWebhookPermissions(product, session);
 
-  return decoratedDoc;
+  return decorateWithPermissions(doc, _permissions);
 }
 
 async function getByLicencePlate(
@@ -215,7 +228,7 @@ async function getByLicencePlate(
   });
 
   const data: PrivateCloudProductWebhookDetailDecorated = webhook
-    ? { ...webhook, _permissions: permissions }
+    ? decorateWithPermissions(webhook, permissions)
     : {
         id: '',
         licencePlate,
@@ -223,6 +236,8 @@ async function getByLicencePlate(
         secret: null,
         username: null,
         password: null,
+        hasSecret: false,
+        hasPassword: false,
         _permissions: permissions,
       };
 
@@ -230,7 +245,15 @@ async function getByLicencePlate(
 }
 
 async function upsertByLicencePlate(
-  { licencePlate, data }: { licencePlate: string; data: PrivateCloudProductWebhookUpsertData },
+  {
+    licencePlate,
+    update,
+    create,
+  }: {
+    licencePlate: string;
+    update: PrivateCloudProductWebhookUpsertData;
+    create: PrivateCloudProductWebhookUpsertData;
+  },
   session: Session,
 ): Promise<PrivateCloudProductWebhookByLicencePlateResult> {
   if (!session.isUser && !session.isServiceAccount) {
@@ -253,13 +276,13 @@ async function upsertByLicencePlate(
 
   const webhook = await prisma.privateCloudProductWebhook.upsert({
     where: { licencePlate },
-    update: data,
-    create: { ...data, licencePlate },
+    update,
+    create: { ...create, licencePlate },
   });
 
   return {
     status: 'ok',
-    data: { ...webhook, _permissions: permissions },
+    data: decorateWithPermissions(webhook, permissions),
   };
 }
 
