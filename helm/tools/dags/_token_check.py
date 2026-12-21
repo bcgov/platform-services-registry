@@ -30,6 +30,23 @@ def _first_env_value(env_vars: Sequence[str], default: Optional[str] = None) -> 
     return default
 
 
+def _first_env_pair(
+    id_env_vars: Sequence[str],
+    secret_env_vars: Sequence[str],
+) -> tuple[Optional[str], Optional[str]]:
+    if len(id_env_vars) == len(secret_env_vars):
+        for id_var, secret_var in zip(id_env_vars, secret_env_vars):
+            if not id_var or not secret_var:
+                continue
+            client_id = os.getenv(id_var)
+            client_secret = os.getenv(secret_var)
+            if client_id and client_secret:
+                return client_id, client_secret
+        return None, None
+
+    return _first_env_value(id_env_vars), _first_env_value(secret_env_vars)
+
+
 def _request_keycloak_access_token(
     kc_auth_url: str,
     kc_realm: str,
@@ -53,7 +70,7 @@ def _request_keycloak_access_token(
         raise ValueError("Failed to parse Keycloak token response") from exc
 
     access_token = token_data.get("access_token") if isinstance(token_data, dict) else None
-    if not access_token:
+    if not isinstance(access_token, str) or not access_token:
         raise ValueError("Keycloak token response missing access_token")
 
     return access_token
@@ -70,7 +87,8 @@ def call_token_check_api(
     token_check_url = f"{base_url.rstrip('/')}/api/token-check"
     request_headers = dict(headers) if headers else {}
 
-    if "Authorization" not in request_headers and any((kc_auth_url, kc_realm, kc_client_id, kc_client_secret)):
+    has_authorization = any(key.lower() == "authorization" for key in request_headers)
+    if not has_authorization and any((kc_auth_url, kc_realm, kc_client_id, kc_client_secret)):
         if not all((kc_auth_url, kc_realm, kc_client_id, kc_client_secret)):
             raise ValueError("Incomplete Keycloak service account configuration for token check API")
         access_token = _request_keycloak_access_token(
@@ -114,8 +132,7 @@ def call_token_check_api_from_env(
     base_url = _first_env_value([base_url_env_var] if base_url_env_var else (), default_base_url)
     kc_auth_url = _first_env_value([kc_auth_url_env_var] if kc_auth_url_env_var else (), default_kc_auth_url)
     kc_realm = _first_env_value([kc_realm_env_var] if kc_realm_env_var else (), default_kc_realm)
-    kc_client_id = _first_env_value(client_id_env_vars)
-    kc_client_secret = _first_env_value(client_secret_env_vars)
+    kc_client_id, kc_client_secret = _first_env_pair(client_id_env_vars, client_secret_env_vars)
 
     if not kc_client_id or not kc_client_secret:
         raise ValueError(

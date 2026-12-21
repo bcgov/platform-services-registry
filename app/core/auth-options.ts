@@ -166,7 +166,7 @@ export async function generateSession({
         }),
     ]);
 
-    const isInvalidDbSession = !userSessionOverride && (!userSession || !userSession.accessToken);
+    const isInvalidDbSession = !userSessionOverride && !userSession?.accessToken;
 
     if (isInvalidDbSession) {
       session.idToken = '';

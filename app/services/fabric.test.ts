@@ -166,6 +166,35 @@ describe('validateFabricReportAccess', () => {
     const { validateFabricReportAccess } = loadFabric();
 
     await expect(validateFabricReportAccess(['report-a', ''])).resolves.toBe(false);
-    await expect(validateFabricReportAccess(['report-a'])).rejects.toThrow('forbidden');
+    await expect(validateFabricReportAccess(['report-a'])).rejects.toThrow('Fabric report lookup failed: forbidden');
+  });
+
+  it('sanitizes Axios errors from report lookups so bearer tokens are not exposed', async () => {
+    const { AxiosError, AxiosHeaders } = jest.requireActual<typeof import('axios')>('axios');
+    mockGetClientCredentialsToken.mockResolvedValueOnce('sensitive-fresh-token');
+    mockAdapter.mockImplementationOnce((config: InternalAxiosRequestConfig) =>
+      Promise.reject(
+        new AxiosError('Request failed with status code 403', 'ERR_BAD_REQUEST', config, undefined, {
+          data: { error: { code: 'PowerBIEntityNotFound' } },
+          status: 403,
+          statusText: 'Forbidden',
+          headers: new AxiosHeaders(),
+          config,
+        }),
+      ),
+    );
+    const { validateFabricReportAccess } = loadFabric();
+
+    let caught: unknown;
+    try {
+      await validateFabricReportAccess(['report-a']);
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(Error);
+    expect((caught as Error).message).toContain('Fabric report lookup failed: 403');
+    expect((caught as Error).message).not.toContain('sensitive-fresh-token');
+    expect(caught).not.toHaveProperty('config');
   });
 });

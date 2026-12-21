@@ -120,7 +120,7 @@ function createApiHandler<
 
               const kcUser = await findUser(kcUserId);
 
-              if (!kcUser || kcUser.enabled !== true) {
+              if (kcUser?.enabled !== true) {
                 return UnauthorizedResponse('keycloak user not found or disabled');
               }
 

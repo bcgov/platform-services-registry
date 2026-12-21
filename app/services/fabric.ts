@@ -132,9 +132,13 @@ export async function validateFabricReportAccess(reportIds: string[]) {
   const freshToken = await fetchFreshAccessToken();
   await Promise.all(
     reportIds.map((reportId) =>
-      instance.get(`/groups/${FABRIC_WORKSPACE_ID}/reports/${reportId}`, {
-        headers: { Authorization: `Bearer ${freshToken}` },
-      }),
+      instance
+        .get(`/groups/${FABRIC_WORKSPACE_ID}/reports/${reportId}`, {
+          headers: { Authorization: `Bearer ${freshToken}` },
+        })
+        .catch((error) => {
+          throw toFabricError(error, 'report lookup');
+        }),
     ),
   );
 

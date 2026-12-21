@@ -162,6 +162,55 @@ class TokenCheckHelperTests(unittest.TestCase):
         self.assertEqual(mock_post_override.call_args.kwargs["data"]["client_id"], "z_pltsvc-tsa-token-check")
         self.assertEqual(mock_get_override.call_args.args[0], "https://override.example.test/api/token-check")
 
+    def test_call_token_check_api_from_env_does_not_mix_partial_sa_credentials(self):
+        token_resp = FakeResponse(status_code=200, json_data={"access_token": "env-token"})
+        check_resp = FakeResponse(status_code=200, json_data={"keycloak": True})
+        env_partial = {
+            "DEV_TOKEN_CHECK_SA_ID": "z_pltsvc-tsa-token-check",
+            "DEV_FINANCE_SA_ID": "z_pltsvc-tsa-finance",
+            "DEV_FINANCE_SA_SECRET": "finance-secret",  # pragma: allowlist secret
+        }
+        with (
+            patch.dict(os.environ, env_partial, clear=True),
+            patch("_token_check.requests.post", return_value=token_resp) as mock_post,
+            patch("_token_check.requests.get", return_value=check_resp),
+        ):
+            call_token_check_api_from_env(
+                default_base_url="https://dev-pltsvc.example.test",
+                default_kc_auth_url="https://dev.loginproxy.example.test/auth",
+                default_kc_realm="platform-services",
+                client_id_env_vars=("DEV_TOKEN_CHECK_SA_ID", "DEV_FINANCE_SA_ID"),
+                client_secret_env_vars=("DEV_TOKEN_CHECK_SA_SECRET", "DEV_FINANCE_SA_SECRET"),
+            )
+
+        self.assertEqual(mock_post.call_args.kwargs["data"]["client_id"], "z_pltsvc-tsa-finance")
+        self.assertEqual(
+            mock_post.call_args.kwargs["data"]["client_secret"],
+            "finance-secret",  # pragma: allowlist secret
+        )
+
+    def test_call_token_check_api_respects_lowercase_authorization_header(self):
+        check_resp = FakeResponse(status_code=200, json_data={"keycloak": True})
+        with (
+            patch("_token_check.requests.post") as mock_post,
+            patch("_token_check.requests.get", return_value=check_resp) as mock_get,
+        ):
+            call_token_check_api(
+                base_url="https://dev-pltsvc.example.test",
+                kc_auth_url="https://dev.loginproxy.example.test/auth",
+                kc_realm="platform-services",
+                kc_client_id="z_pltsvc-tsa-check",
+                kc_client_secret="test-sa-secret",  # pragma: allowlist secret
+                headers={"authorization": "Bearer explicit-token"},
+            )
+
+        mock_post.assert_not_called()
+        mock_get.assert_called_once_with(
+            "https://dev-pltsvc.example.test/api/token-check",
+            headers={"authorization": "Bearer explicit-token"},
+            timeout=TOKEN_CHECK_TIMEOUT_SECONDS,
+        )
+
     def test_call_token_check_api_from_env_raises_when_credentials_missing(self):
         with (
             patch.dict(os.environ, {}, clear=True),
@@ -197,10 +246,7 @@ class TokenValidityDagParseTimeTests(unittest.TestCase):
                         f"{filename} must not read os.{node.attr} at DAG parse time",
                     )
 
-            self.assertTrue(
-                "call_token_check_api_from_env" in source,
-                f"{filename} must use call_token_check_api_from_env",
-            )
+            assert "call_token_check_api_from_env" in source, f"{filename} must use call_token_check_api_from_env"
 
 
 if __name__ == "__main__":
