@@ -262,8 +262,12 @@ export async function searchUsers({
     });
   }
 
-  const where: Prisma.UserWhereInput =
-    andConditions.length === 0 ? {} : andConditions.length === 1 ? andConditions[0] : { AND: andConditions };
+  let where: Prisma.UserWhereInput = {};
+  if (andConditions.length === 1) {
+    where = andConditions[0];
+  } else if (andConditions.length > 1) {
+    where = { AND: andConditions };
+  }
 
   const [data, totalCount] = await Promise.all([
     prisma.user.findMany({

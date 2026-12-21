@@ -6,7 +6,7 @@ import SimpleTable from '@/components/generic/simple-table/SimpleTable';
 import { createModal } from '@/core/modal';
 import { deleteIncompleteUsers } from '@/services/backend/user';
 
-export function DeleteIncompleteUsersModalContent({ closeModal }: { closeModal: () => void }) {
+export function DeleteIncompleteUsersModalContent({ closeModal }: Readonly<{ closeModal: () => void }>) {
   const queryClient = useQueryClient();
   const {
     data,

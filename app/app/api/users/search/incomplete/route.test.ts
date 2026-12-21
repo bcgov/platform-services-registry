@@ -170,20 +170,21 @@ describe('Incomplete users cleanup API & DB service', () => {
     expect(searchAfter.allUsersHaveIdirGuid).toBe(true);
   });
 
-  it('detects and deletes users missing the idirGuid field alongside empty-string idirGuid while preserving valid users', async () => {
-    await mockSessionByRole(GlobalRole.Admin);
-
-    const validUsersBefore = await prisma.user.findMany({
+  async function snapshotUsers() {
+    return prisma.user.findMany({
       select: { id: true, idirGuid: true, email: true, archived: true },
       orderBy: { id: 'asc' },
     });
+  }
 
-    const emptyGuidEmail = 'incomplete-both-empty@example.com';
-    const missingGuidEmail = 'incomplete-missing-field@example.com';
-    createdEmails.push(emptyGuidEmail, missingGuidEmail);
+  async function expectRawIncompleteUsersDeleted(rawUsers: Array<{ email: string; idirGuid?: string | null }>) {
+    await mockSessionByRole(GlobalRole.Admin);
 
-    await insertRawUser({ email: emptyGuidEmail, idirGuid: '' });
-    await insertRawUser({ email: missingGuidEmail });
+    const validUsersBefore = await snapshotUsers();
+    const expectedEmails = rawUsers.map((u) => u.email);
+    createdEmails.push(...expectedEmails);
+
+    await Promise.all(rawUsers.map((u) => insertRawUser(u)));
 
     const searchBefore = await searchUsers({});
     expect(searchBefore.allUsersHaveIdirGuid).toBe(false);
@@ -192,58 +193,27 @@ describe('Incomplete users cleanup API & DB service', () => {
     expect(res.status).toBe(200);
 
     const body = await res.json();
-    expect(body.count).toBe(2);
-    expect(body.deleted).toBe(2);
+    expect(body.count).toBe(rawUsers.length);
+    expect(body.deleted).toBe(rawUsers.length);
     expect(body.archivedDueToError).toBe(0);
-    expect(body.results.map((r: { email: string }) => r.email).sort()).toEqual([emptyGuidEmail, missingGuidEmail]);
+    expect(body.results.map((r: { email: string }) => r.email).sort()).toEqual([...expectedEmails].sort());
     expect(body.results.every((r: { outcome: string }) => r.outcome === 'deleted')).toBe(true);
 
-    const validUsersAfter = await prisma.user.findMany({
-      select: { id: true, idirGuid: true, email: true, archived: true },
-      orderBy: { id: 'asc' },
-    });
-    expect(validUsersAfter).toEqual(validUsersBefore);
+    expect(await snapshotUsers()).toEqual(validUsersBefore);
 
     const searchAfter = await searchUsers({});
     expect(searchAfter.allUsersHaveIdirGuid).toBe(true);
+  }
+
+  it('detects and deletes users missing the idirGuid field alongside empty-string idirGuid while preserving valid users', async () => {
+    await expectRawIncompleteUsersDeleted([
+      { email: 'incomplete-both-empty@example.com', idirGuid: '' },
+      { email: 'incomplete-missing-field@example.com' },
+    ]);
   });
 
   it('detects and deletes users with null idirGuid while preserving valid users', async () => {
-    await mockSessionByRole(GlobalRole.Admin);
-
-    const validUsersBefore = await prisma.user.findMany({
-      select: { id: true, idirGuid: true, email: true, archived: true },
-      orderBy: { id: 'asc' },
-    });
-
-    const nullGuidEmail = 'incomplete-null-guid@example.com';
-    createdEmails.push(nullGuidEmail);
-
-    await insertRawUser({ email: nullGuidEmail, idirGuid: null });
-
-    const searchBefore = await searchUsers({});
-    expect(searchBefore.allUsersHaveIdirGuid).toBe(false);
-
-    const res = await postIncompleteCleanup();
-    expect(res.status).toBe(200);
-
-    const body = await res.json();
-    expect(body.count).toBe(1);
-    expect(body.deleted).toBe(1);
-    expect(body.archivedDueToError).toBe(0);
-    expect(body.results[0]).toMatchObject({
-      email: nullGuidEmail,
-      outcome: 'deleted',
-    });
-
-    const validUsersAfter = await prisma.user.findMany({
-      select: { id: true, idirGuid: true, email: true, archived: true },
-      orderBy: { id: 'asc' },
-    });
-    expect(validUsersAfter).toEqual(validUsersBefore);
-
-    const searchAfter = await searchUsers({});
-    expect(searchAfter.allUsersHaveIdirGuid).toBe(true);
+    await expectRawIncompleteUsersDeleted([{ email: 'incomplete-null-guid@example.com', idirGuid: null }]);
   });
 
   it('archives an incomplete user when delete fails while leaving valid users untouched', async () => {
