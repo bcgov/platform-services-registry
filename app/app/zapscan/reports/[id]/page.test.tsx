@@ -5,19 +5,28 @@ import { models } from '@/services/db';
 import Page from './page';
 import { sanitizeZapReportHtml } from './sanitize';
 
+function expectContainsAll(output: string, expected: string[]) {
+  for (const snippet of expected) {
+    expect(output).toContain(snippet);
+  }
+}
+
+function expectContainsNone(output: string, forbidden: string[]) {
+  for (const snippet of forbidden) {
+    expect(output).not.toContain(snippet);
+  }
+}
+
 describe('sanitizeZapReportHtml', () => {
   it('returns an empty string for empty input', () => {
     expect(sanitizeZapReportHtml('')).toBe('');
   });
 
   it('strips script tags and inline script contents', () => {
-    const input = '<h1>Report</h1><script>window.__ran = true;</script><p>Summary</p>';
-    const output = sanitizeZapReportHtml(input);
+    const output = sanitizeZapReportHtml('<h1>Report</h1><script>window.__ran = true;</script><p>Summary</p>');
 
-    expect(output).toContain('<h1>Report</h1>');
-    expect(output).toContain('<p>Summary</p>');
-    expect(output).not.toContain('<script');
-    expect(output).not.toContain('window.__ran');
+    expectContainsAll(output, ['<h1>Report</h1>', '<p>Summary</p>']);
+    expectContainsNone(output, ['<script', 'window.__ran']);
   });
 
   it('strips img with event handlers and strips on* attributes from allowed tags', () => {
@@ -29,11 +38,7 @@ describe('sanitizeZapReportHtml', () => {
     const output = sanitizeZapReportHtml(input);
 
     expect(output).toContain('<div><p>Safe text</p></div>');
-    expect(output).not.toContain('<img');
-    expect(output).not.toContain('onerror');
-    expect(output).not.toContain('onclick');
-    expect(output).not.toContain('onmouseover');
-    expect(output).not.toContain('onload');
+    expectContainsNone(output, ['<img', 'onerror', 'onclick', 'onmouseover', 'onload']);
   });
 
   it('strips disallowed embedded, form, and document metadata tags', () => {
@@ -49,42 +54,58 @@ describe('sanitizeZapReportHtml', () => {
 
     const output = sanitizeZapReportHtml(input);
 
-    expect(output).toContain('<title>ZAP Report</title>');
-    expect(output).toContain('<p>Details</p>');
-    expect(output).not.toContain('<iframe');
-    expect(output).not.toContain('frame content');
-    expect(output).not.toContain('<object');
-    expect(output).not.toContain('object content');
-    expect(output).not.toContain('<embed');
-    expect(output).not.toContain('<form');
-    expect(output).not.toContain('<input');
-    expect(output).not.toContain('<meta');
-    expect(output).not.toContain('<base');
-    expect(output).not.toContain('<link');
+    expectContainsAll(output, ['<title>ZAP Report</title>', '<p>Details</p>']);
+    expectContainsNone(output, [
+      '<iframe',
+      'frame content',
+      '<object',
+      'object content',
+      '<embed',
+      '<form',
+      '<input',
+      '<meta',
+      '<base',
+      '<link',
+    ]);
   });
 
-  it('restricts anchor href schemes to http, https, mailto, and relative fragments', () => {
+  it('restricts anchor href schemes and rewrites report-local fragments to about:srcdoc', () => {
     const input = [
       '<a href="javascript:void(0)">JS Link</a>',
       '<a href="JAVASCRIPT:void(0)">Upper JS Link</a>',
       '<a href="data:text/html,hello">Data Link</a>',
+      '<a href="about:blank">About Blank</a>',
+      '<a href="about:srcdoc">Raw Srcdoc</a>',
       '<a href="//example.invalid/proto-rel">Protocol Relative</a>',
-      '<a href="https://owasp.org/www-project-zap/">HTTPS Link</a>',
+      '<a href="https://owasp.org/www-project-zap/#overview">HTTPS Link</a>',
       '<a href="http://example.com/info">HTTP Link</a>',
       '<a href="mailto:security@example.com">Mail Link</a>',
       '<a href="#alert-1">Anchor Link</a>',
+      '<pre>&lt;a href="#escaped-text"&gt;Literal&lt;/a&gt;</pre>',
     ].join('');
 
     const output = sanitizeZapReportHtml(input);
 
-    expect(output).not.toContain('javascript:');
-    expect(output).not.toContain('JAVASCRIPT:');
-    expect(output).not.toContain('data:text/html');
-    expect(output).not.toContain('//example.invalid');
-    expect(output).toContain('href="https://owasp.org/www-project-zap/"');
-    expect(output).toContain('href="http://example.com/info"');
-    expect(output).toContain('href="mailto:security@example.com"');
-    expect(output).toContain('href="#alert-1"');
+    expectContainsNone(output, [
+      'javascript:',
+      'JAVASCRIPT:',
+      'data:text/html',
+      'about:blank',
+      'href="about:srcdoc"',
+      '//example.invalid',
+      'href="#alert-1"',
+    ]);
+    expectContainsAll(output, [
+      'href="https://owasp.org/www-project-zap/#overview"',
+      'href="http://example.com/info"',
+      'href="mailto:security@example.com"',
+      'href="about:srcdoc#alert-1"',
+      '&lt;a href="#escaped-text"&gt;',
+    ]);
+
+    // Resolving the rewritten fragment against the embedding report page URL stays on about:srcdoc
+    const resolved = new URL('about:srcdoc#alert-1', 'https://registry.developer.gov.bc.ca/zapscan/reports/report-1');
+    expect(resolved.href).toBe('about:srcdoc#alert-1');
   });
 
   it('preserves standard ZAP report structure, styling, headings, tables, and lists', () => {
@@ -113,14 +134,16 @@ describe('sanitizeZapReportHtml', () => {
 
     const output = sanitizeZapReportHtml(input);
 
-    expect(output).toContain('<style>table { border-collapse: collapse; }</style>');
-    expect(output).toContain('<h1>ZAP Scanning Report</h1>');
-    expect(output).toContain('<h2>Summary of Alerts</h2>');
-    expect(output).toContain('<th scope="col">Risk Level</th>');
-    expect(output).toContain('<td><strong>Medium</strong></td>');
-    expect(output).toContain('<code>2</code>');
-    expect(output).toContain('<ul><li>Item 1</li><li><em>Item 2</em></li></ul>');
-    expect(output).toContain('<pre>GET /health HTTP/1.1</pre>');
+    expectContainsAll(output, [
+      '<style>table { border-collapse: collapse; }</style>',
+      '<h1>ZAP Scanning Report</h1>',
+      '<h2>Summary of Alerts</h2>',
+      '<th scope="col">Risk Level</th>',
+      '<td><strong>Medium</strong></td>',
+      '<code>2</code>',
+      '<ul><li>Item 1</li><li><em>Item 2</em></li></ul>',
+      '<pre>GET /health HTTP/1.1</pre>',
+    ]);
   });
 });
 

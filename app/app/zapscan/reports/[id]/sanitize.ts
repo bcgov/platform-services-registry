@@ -74,10 +74,19 @@ const ZAP_REPORT_SANITIZE_OPTIONS: sanitizeHtml.IOptions = {
   allowVulnerableTags: true, // Allow report <style> blocks inside the sandboxed iframe
 };
 
+function rewriteReportLocalFragmentLinks(sanitizedHtml: string): string {
+  // Runs strictly after sanitizeHtml has escaped text nodes and stripped disallowed schemes
+  // (including arbitrary `about:` URLs), rewriting only report-local `#fragment` anchors so
+  // clicking summary links inside `<iframe sandbox="" srcDoc>` stays within `about:srcdoc`.
+  return sanitizedHtml.replace(/<a\b[^>]*>/gi, (anchorTag) =>
+    anchorTag.replace(/(\shref=")#([^"]*")/i, '$1about:srcdoc#$2'),
+  );
+}
+
 export function sanitizeZapReportHtml(html: string): string {
   if (!html) {
     return '';
   }
 
-  return sanitizeHtml(html, ZAP_REPORT_SANITIZE_OPTIONS);
+  return rewriteReportLocalFragmentLinks(sanitizeHtml(html, ZAP_REPORT_SANITIZE_OPTIONS));
 }
