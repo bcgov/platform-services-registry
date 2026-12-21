@@ -228,7 +228,8 @@ class TestDevOnlyMocksAndMailpitRoute:
         peers = rules[0].get("from") or []
         assert not any(_is_openshift_ingress_peer(p) for p in peers)
         ches_labels = _pod_labels(_find_workload(docs, "Deployment", CHES_MOCK_NAME))
-        assert len(peers) == 1 and "namespaceSelector" not in peers[0]
+        assert len(peers) == 1
+        assert "namespaceSelector" not in peers[0]
         assert _selector_matches(peers[0]["podSelector"], ches_labels)
         mailpit = _find_workload(docs, "Deployment", MAILPIT_NAME)
         assert _selector_matches(mailpit_np["spec"]["podSelector"], _pod_labels(mailpit))
