@@ -1,14 +1,23 @@
 import { expect } from '@jest/globals';
 import { GlobalRole } from '@/constants';
+import prisma from '@/core/prisma';
+import { AUTO_APPROVAL_COOLDOWN_DAYS, AUTO_APPROVAL_MAX_CPU } from '@/helpers/auto-approval-check';
 import { createSamplePrivateCloudProductData } from '@/helpers/mock-resources';
 import { resourceRequests1, resourceRequests2 } from '@/helpers/mock-resources/private-cloud-product';
 import { findOtherMockUsers } from '@/helpers/mock-users';
-import { DecisionStatus, Cluster, PrivateCloudProductMemberRole, RequestType } from '@/prisma/client';
-import { mockSessionByIdirGuid, mockSessionByRole } from '@/services/api-test/core';
-import { mockTeamServiceAccount } from '@/services/api-test/core';
+import {
+  DecisionStatus,
+  Cluster,
+  Env,
+  PrivateCloudProductMemberRole,
+  RequestType,
+  ResourceType,
+} from '@/prisma/client';
+import { mockSessionByIdirGuid, mockSessionByRole, mockTeamServiceAccount } from '@/services/api-test/core';
 import { createPrivateCloudProduct, editPrivateCloudProduct } from '@/services/api-test/private-cloud/products';
 import { makePrivateCloudRequestDecision } from '@/services/api-test/private-cloud/requests';
 import { provisionPrivateCloudProduct } from '@/services/api-test/v1/private-cloud';
+import { getResourceDetails } from '@/services/k8s/metrics';
 import { PrivateCloudRequestDetailDecorated } from '@/types/private-cloud';
 
 const productData = {
@@ -35,36 +44,65 @@ async function makeBasicProductChange(extra = {}) {
   return response;
 }
 
-async function createAndProvisionProduct(cluster: Cluster) {
+async function provisionProduct(licencePlate: string) {
+  await mockTeamServiceAccount(['private-admin']);
+  const provisionResponse = await provisionPrivateCloudProduct(licencePlate);
+  expect(provisionResponse.status).toBe(200);
+}
+
+async function createAndProvisionProduct(
+  cluster: Cluster,
+  options: {
+    data?: Record<string, any>;
+    creatorRole?: GlobalRole;
+    golddrEnabled?: boolean;
+    skipApproval?: boolean;
+  } = {},
+) {
+  const { data, creatorRole, golddrEnabled, skipApproval = false } = options;
   const product = createSamplePrivateCloudProductData({
     data: {
       cluster,
       resourceRequests: resourceRequests1,
+      ...data,
     },
   });
 
-  await mockSessionByIdirGuid(product.projectOwner.idirGuid);
+  if (creatorRole) {
+    await mockSessionByRole(creatorRole);
+  } else {
+    await mockSessionByIdirGuid(product.projectOwner.idirGuid);
+  }
 
-  const createResponse = await createPrivateCloudProduct(product);
+  const createPayload = golddrEnabled === undefined ? product : { ...product, golddrEnabled };
+  const createResponse = await createPrivateCloudProduct(createPayload);
   expect(createResponse.status).toBe(200);
 
   const request = await createResponse.json();
 
-  await mockSessionByRole(GlobalRole.PrivateReviewer);
+  if (!skipApproval) {
+    await mockSessionByRole(GlobalRole.PrivateReviewer);
+    const approvalResponse = await makePrivateCloudRequestDecision(request.id, {
+      ...request.decisionData,
+      type: RequestType.CREATE,
+      decision: DecisionStatus.APPROVED,
+    });
+    expect(approvalResponse.status).toBe(200);
+  }
 
-  const approvalResponse = await makePrivateCloudRequestDecision(request.id, {
-    ...request.decisionData,
-    type: RequestType.CREATE,
-    decision: DecisionStatus.APPROVED,
-  });
-  expect(approvalResponse.status).toBe(200);
-
-  await mockTeamServiceAccount(['private-admin']);
-
-  const provisionResponse = await provisionPrivateCloudProduct(request.licencePlate);
-  expect(provisionResponse.status).toBe(200);
+  await provisionProduct(request.licencePlate);
 
   return { product, request };
+}
+
+async function submitEditRequest(request: PrivateCloudRequestDetailDecorated, overrides: Record<string, any> = {}) {
+  const response = await editPrivateCloudProduct(request.licencePlate, {
+    ...request.decisionData,
+    isAgMinistry: request.project?.organization.isAgMinistry ?? false,
+    ...overrides,
+  });
+  expect(response.status).toBe(200);
+  return response.json();
 }
 
 describe('Update Private Cloud Product - Permissions', () => {
@@ -473,5 +511,195 @@ describe('Update Private Cloud Product - Validations', () => {
     const responseData = await response.json();
 
     expect(responseData.decisionData.resourceRequests.development.gpu).toBe(4);
+  });
+
+  it.each([
+    {
+      name: 'pin isTest to false when product editor sends isTest true for a permanent product',
+      initialIsTest: false,
+      requestedIsTest: true,
+      editorRole: undefined,
+    },
+    {
+      name: 'pin isTest to true when product editor sends isTest false for a temporary product',
+      initialIsTest: true,
+      requestedIsTest: false,
+      editorRole: undefined,
+    },
+    {
+      name: 'pin isTest on standard edit route even for admin',
+      initialIsTest: false,
+      requestedIsTest: true,
+      editorRole: GlobalRole.Admin,
+    },
+  ])('should $name', async ({ initialIsTest, requestedIsTest, editorRole }) => {
+    const { product, request } = await createAndProvisionProduct(Cluster.SILVER, {
+      data: { isTest: initialIsTest },
+      skipApproval: initialIsTest,
+    });
+
+    if (initialIsTest) {
+      expect(request.decisionStatus).toBe(DecisionStatus.AUTO_APPROVED);
+    }
+
+    if (editorRole) {
+      await mockSessionByRole(editorRole);
+    } else {
+      await mockSessionByIdirGuid(product.projectOwner.idirGuid);
+    }
+
+    const responseData = await submitEditRequest(request, { isTest: requestedIsTest });
+
+    expect(responseData.requestData.isTest).toBe(initialIsTest);
+    expect(responseData.decisionData.isTest).toBe(initialIsTest);
+    expect(responseData.changes?.parentPaths).not.toContain('isTest');
+  });
+
+  it.each([
+    {
+      name: 'force golddrEnabled to false on non-GOLD clusters during update',
+      cluster: Cluster.SILVER,
+      expectedGolddrEnabled: false,
+      expectedDecisionStatus: DecisionStatus.AUTO_APPROVED,
+    },
+    {
+      name: 'allow toggling golddrEnabled on GOLD cluster during update and require review',
+      cluster: Cluster.GOLD,
+      expectedGolddrEnabled: true,
+      expectedDecisionStatus: DecisionStatus.PENDING,
+    },
+  ])('should $name', async ({ cluster, expectedGolddrEnabled, expectedDecisionStatus }) => {
+    const { product, request } = await createAndProvisionProduct(cluster, { golddrEnabled: false });
+
+    await mockSessionByIdirGuid(product.projectOwner.idirGuid);
+    const responseData = await submitEditRequest(request, { golddrEnabled: true });
+
+    expect(responseData.requestData.golddrEnabled).toBe(expectedGolddrEnabled);
+    expect(responseData.decisionData.golddrEnabled).toBe(expectedGolddrEnabled);
+    expect(responseData.decisionStatus).toBe(expectedDecisionStatus);
+  });
+});
+
+describe('Update Private Cloud Product - Quota Auto-Approval Guards', () => {
+  const mockedGetResourceDetails = getResourceDetails as jest.Mock;
+  const defaultResourceDetailsImpl = async () => ({
+    env: 'dev',
+    allocation: {
+      request: -1,
+      limit: -1,
+    },
+    deployment: {
+      request: -1,
+      limit: -1,
+      usage: -1,
+    },
+  });
+
+  function mockDevCpuUsage(allocationRequest: number, usage: number) {
+    mockedGetResourceDetails.mockResolvedValue({
+      env: Env.development,
+      resourceType: ResourceType.cpu,
+      allocation: { request: allocationRequest, limit: allocationRequest * 2 },
+      deployment: { request: usage, limit: usage * 2, usage },
+    });
+  }
+
+  function withDevCpu(request: PrivateCloudRequestDetailDecorated, cpu: number) {
+    return {
+      resourceRequests: {
+        ...request.decisionData.resourceRequests,
+        development: {
+          ...request.decisionData.resourceRequests.development,
+          cpu,
+        },
+      },
+    };
+  }
+
+  afterEach(() => {
+    mockedGetResourceDetails.mockImplementation(defaultResourceDetailsImpl);
+  });
+
+  it('requires manual review for quota increases exceeding the per-environment auto-approval ceiling', async () => {
+    const { product, request } = await createAndProvisionProduct(Cluster.SILVER, {
+      creatorRole: GlobalRole.Admin,
+      data: {
+        resourceRequests: {
+          ...resourceRequests1,
+          development: { ...resourceRequests1.development, cpu: 12 },
+        },
+      },
+    });
+
+    mockDevCpuUsage(12000, 6000);
+
+    await mockSessionByIdirGuid(product.projectOwner.idirGuid);
+    const editRequest = await submitEditRequest(request, withDevCpu(request, AUTO_APPROVAL_MAX_CPU + 2));
+
+    expect(editRequest.decisionStatus).toBe(DecisionStatus.PENDING);
+  });
+
+  it('enforces cooldown on back-to-back quota increases while still auto-approving non-quota edits', async () => {
+    const { product, request } = await createAndProvisionProduct(Cluster.SILVER, {
+      creatorRole: GlobalRole.Admin,
+      data: {
+        resourceRequests: {
+          ...resourceRequests1,
+          development: { ...resourceRequests1.development, cpu: 4 },
+        },
+      },
+    });
+
+    mockDevCpuUsage(4000, 2000);
+
+    // First eligible quota increase (+50% within ceiling) is auto-approved
+    await mockSessionByIdirGuid(product.projectOwner.idirGuid);
+    const firstEditRequest = await submitEditRequest(request, withDevCpu(request, 6));
+    expect(firstEditRequest.decisionStatus).toBe(DecisionStatus.AUTO_APPROVED);
+
+    await provisionProduct(request.licencePlate);
+
+    // Second quota increase within the 14-day cooldown window requires manual review
+    mockDevCpuUsage(6000, 3000);
+    await mockSessionByIdirGuid(product.projectOwner.idirGuid);
+    const secondEditRequest = await submitEditRequest(firstEditRequest, withDevCpu(firstEditRequest, 9));
+    expect(secondEditRequest.decisionStatus).toBe(DecisionStatus.PENDING);
+
+    // Reject the pending quota increase so we can submit a non-quota edit during cooldown
+    await mockSessionByRole(GlobalRole.PrivateReviewer);
+    const rejectResponse = await makePrivateCloudRequestDecision(secondEditRequest.id, {
+      ...secondEditRequest.decisionData,
+      type: RequestType.EDIT,
+      decision: DecisionStatus.REJECTED,
+    });
+    expect(rejectResponse.status).toBe(200);
+
+    // Contact/description-only edit with no quota increase still auto-approves during cooldown
+    await mockSessionByIdirGuid(product.projectOwner.idirGuid);
+    const contactOnlyEditRequest = await submitEditRequest(firstEditRequest, {
+      description: `${firstEditRequest.decisionData.description} updated`,
+    });
+    expect(contactOnlyEditRequest.decisionStatus).toBe(DecisionStatus.AUTO_APPROVED);
+
+    // Provision the contact-only edit, backdate the prior quota increase beyond the cooldown window,
+    // and verify a subsequent eligible quota increase is auto-approved again
+    await provisionProduct(request.licencePlate);
+
+    const expiredDate = new Date(Date.now() - (AUTO_APPROVAL_COOLDOWN_DAYS + 1) * 24 * 60 * 60 * 1000);
+    await prisma.privateCloudRequest.update({
+      where: { id: firstEditRequest.id },
+      data: {
+        createdAt: expiredDate,
+        decisionDate: expiredDate,
+        provisionedDate: expiredDate,
+      },
+    });
+
+    await mockSessionByIdirGuid(product.projectOwner.idirGuid);
+    const postCooldownEditRequest = await submitEditRequest(
+      contactOnlyEditRequest,
+      withDevCpu(contactOnlyEditRequest, 9),
+    );
+    expect(postCooldownEditRequest.decisionStatus).toBe(DecisionStatus.AUTO_APPROVED);
   });
 });

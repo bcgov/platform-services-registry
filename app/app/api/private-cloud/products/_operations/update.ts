@@ -54,19 +54,23 @@ export default async function updateOp({
   if (!product._permissions.manageMembers) {
     rest.members = product.members.map(({ userId, roles }) => ({ userId, roles }));
   }
-  const canManageGpu = !!session?.previews?.gpu && canManageGpuQuota(session);
+  const canManageGpu = !!session.previews?.gpu && canManageGpuQuota(session);
   rest.resourceRequests = sanitizeGpuResourceRequests(
     rest.resourceRequests,
     product.cluster,
     canManageGpu,
     product.resourceRequests,
   );
+  rest.isTest = product.isTest;
+  rest.golddrEnabled = product.cluster === Cluster.GOLD && Boolean(rest.golddrEnabled);
 
   const productData = {
     ...rest,
     licencePlate: product.licencePlate,
     status: product.status,
     cluster: product.cluster,
+    isTest: product.isTest,
+    golddrEnabled: rest.golddrEnabled,
     createdAt: product.createdAt,
     organization: { connect: { id: organizationId } },
     projectOwner: { connect: { id: projectOwnerId } },
@@ -76,7 +80,7 @@ export default async function updateOp({
 
   let decisionStatus: DecisionStatus;
 
-  const hasGolddrEnabledChanged = product.cluster === Cluster.GOLD && product.golddrEnabled !== body.golddrEnabled;
+  const hasGolddrEnabledChanged = product.cluster === Cluster.GOLD && product.golddrEnabled !== rest.golddrEnabled;
 
   const quotaChangeStatus = await getQuotaChangeStatus({
     licencePlate: product.licencePlate,
