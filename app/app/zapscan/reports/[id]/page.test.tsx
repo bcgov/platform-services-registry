@@ -264,18 +264,23 @@ describe('ZAP scan report Page', () => {
     expect(markup).toMatch(/srcdoc="/i);
   });
 
-  it('renders an empty srcDoc when report data is missing', async () => {
+  it.each([
+    ['report data is missing', null, 'This ZAP scan report could not be found.'],
+    ['the report HTML is empty', { id: 'report-1', html: '' }, 'This ZAP scan report is empty.'],
+    [
+      'the report has no content left after sanitizing',
+      { id: 'report-1', html: '<script>bad()</script>' },
+      'This ZAP scan report is empty.',
+    ],
+  ])('shows a message instead of an iframe when %s', async (_case, data, message) => {
     mockedGetServerSession.mockResolvedValue({ user: { email: 'user@example.com' } });
-    zapResultGetSpy.mockResolvedValue({ data: null, error: null });
+    zapResultGetSpy.mockResolvedValue({ data, error: null });
 
-    const element = await Page({ params: Promise.resolve({ id: 'missing-id' }) });
+    const element = await Page({ params: Promise.resolve({ id: 'report-1' }) });
+    const markup = renderToStaticMarkup(element as React.ReactElement);
 
-    expect(isValidElement(element)).toBe(true);
-    if (!isValidElement<React.IframeHTMLAttributes<HTMLIFrameElement>>(element)) {
-      throw new Error('Expected React element');
-    }
-    expect(element.type).toBe('iframe');
-    expect(element.props.sandbox).toBe(SANDBOX);
-    expect(element.props.srcDoc).toBe('');
+    expect(markup).toContain(message);
+    expect(markup).toContain('role="status"');
+    expect(markup).not.toContain('<iframe');
   });
 });
