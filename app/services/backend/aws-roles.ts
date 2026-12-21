@@ -22,12 +22,7 @@ export async function getUsersPaginatedList(
   return result;
 }
 
-export async function addUser(
-  licencePlate: string,
-  userPrincipalName: string,
-  userEmail: string,
-  groupId: string,
-) {
+export async function addUser(licencePlate: string, userPrincipalName: string, userEmail: string, groupId: string) {
   const result = await instance
     .put('/public-cloud/aws-roles/addUser', null, {
       params: {

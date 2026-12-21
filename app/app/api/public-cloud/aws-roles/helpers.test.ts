@@ -71,12 +71,10 @@ describe('AWS Roles Helpers & MS Graph getUser', () => {
         .spyOn(kcAdminClient.groups, 'find')
         .mockResolvedValue([{ id: 'project-team-root', name: 'Project Team Groups', subGroupCount: 3 }]);
 
-      const listSubGroupsSpy = jest
-        .spyOn(kcAdminClient.groups, 'listSubGroups')
-        .mockResolvedValueOnce([
-          { id: 'collision-group', name: 'abc1234', subGroupCount: 1 },
-          { id: 'collision-group-2', name: 'abc123extra', subGroupCount: 1 },
-        ]);
+      const listSubGroupsSpy = jest.spyOn(kcAdminClient.groups, 'listSubGroups').mockResolvedValueOnce([
+        { id: 'collision-group', name: 'abc1234', subGroupCount: 1 },
+        { id: 'collision-group-2', name: 'abc123extra', subGroupCount: 1 },
+      ]);
 
       const groups = await getProductRoleGroups('abc123');
 
@@ -196,6 +194,49 @@ describe('AWS Roles Helpers & MS Graph getUser', () => {
       expect(addToGroupSpy).toHaveBeenCalledWith({ id: 'kc-created-id', groupId: 'role-admins' });
       // Did not re-query Keycloak with the untrusted email after creating the user
       expect(findUsersSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('accepts apostrophe-containing UPNs and emails', async () => {
+      jest.spyOn(kcAdminClient, 'auth').mockResolvedValue(undefined);
+      jest.spyOn(kcAdminClient.users, 'find').mockResolvedValueOnce([{ id: 'kc-oneill' }]);
+      const addToGroupSpy = jest.spyOn(kcAdminClient.users, 'addToGroup').mockResolvedValue('');
+
+      await addUserToGroupByEmail("o'neill@gov.bc.ca", "o'neill@gov.bc.ca", 'role-admins');
+      expect(addToGroupSpy).toHaveBeenCalledWith({ id: 'kc-oneill', groupId: 'role-admins' });
+    });
+
+    it('recovers the existing user on concurrent duplicate create and throws if creation fails unrecoverably', async () => {
+      jest.spyOn(kcAdminClient, 'auth').mockResolvedValue(undefined);
+      jest
+        .spyOn(kcAdminClient.users, 'find')
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([{ id: 'kc-raced-id' }])
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([]);
+      jest.spyOn(kcAdminClient.users, 'create').mockRejectedValue(new Error('409 Conflict'));
+      const addToGroupSpy = jest.spyOn(kcAdminClient.users, 'addToGroup').mockResolvedValue('');
+
+      jest.spyOn(msgraphAxios, 'get').mockResolvedValue({
+        data: {
+          id: 'ms-user-race',
+          onPremisesSamAccountName: 'RACE',
+          userPrincipalName: 'race.user@gov.bc.ca',
+          [BCGOV_GUID_EXTENSION]: 'RACE123456',
+          mail: 'race.user@gov.bc.ca',
+          displayName: 'User, Race CITZ:EX',
+          givenName: 'Race',
+          surname: 'User',
+          jobTitle: '',
+          officeLocation: '',
+        },
+      });
+
+      await addUserToGroupByEmail('race.user@gov.bc.ca', 'race.user@gov.bc.ca', 'role-admins');
+      expect(addToGroupSpy).toHaveBeenCalledWith({ id: 'kc-raced-id', groupId: 'role-admins' });
+
+      await expect(addUserToGroupByEmail('race.user@gov.bc.ca', 'race.user@gov.bc.ca', 'role-admins')).rejects.toThrow(
+        'Unable to find or create Keycloak user',
+      );
     });
   });
 

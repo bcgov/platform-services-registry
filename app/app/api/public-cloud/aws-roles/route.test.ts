@@ -9,7 +9,12 @@ import prisma from '@/core/prisma';
 import { createSamplePublicCloudProductData } from '@/helpers/mock-resources';
 import { mockNoRoleUsers } from '@/helpers/mock-users';
 import { DecisionStatus, Provider, PublicCloudProductMemberRole, RequestType } from '@/prisma/client';
-import { createRoute, mockSessionByIdirGuid, mockSessionByRole, mockTeamServiceAccount } from '@/services/api-test/core';
+import {
+  createRoute,
+  mockSessionByIdirGuid,
+  mockSessionByRole,
+  mockTeamServiceAccount,
+} from '@/services/api-test/core';
 import { createPublicCloudProduct } from '@/services/api-test/public-cloud/products';
 import { makePublicCloudRequestDecision } from '@/services/api-test/public-cloud/requests';
 import { provisionPublicCloudProduct } from '@/services/api-test/v1/public-cloud';
@@ -154,111 +159,50 @@ describe('AWS Roles API Routes Access Control', () => {
     jest.restoreAllMocks();
   });
 
-  describe('Unauthenticated requests', () => {
-    it('returns 401 on all four routes when unauthenticated', async () => {
-      await mockSessionByIdirGuid();
-      const { addToGroupSpy, delFromGroupSpy } = mockKeycloakGroups();
+  async function expectAllRoutesDenied(targetPlate: string) {
+    const { addToGroupSpy, delFromGroupSpy } = mockKeycloakGroups();
 
-      const res1 = await route.get(getGroupRolesNamesHandler, '/getGroupRolesNames', {
-        queryParams: { licencePlate: plateA },
-      });
-      const res2 = await route.get(getUsersListHandler, '/getUsersList', {
-        queryParams: { licencePlate: plateA, role: 'Admin', page: '1', pageSize: '5', searchTerm: '' },
-      });
-      const res3 = await route.put(addUserHandler, '/addUser', null, {
+    const responses = await Promise.all([
+      route.get(getGroupRolesNamesHandler, '/getGroupRolesNames', { queryParams: { licencePlate: targetPlate } }),
+      route.get(getUsersListHandler, '/getUsersList', {
+        queryParams: { licencePlate: targetPlate, role: 'Admin', page: '1', pageSize: '5', searchTerm: '' },
+      }),
+      route.put(addUserHandler, '/addUser', null, {
         queryParams: {
-          licencePlate: plateA,
+          licencePlate: targetPlate,
           userPrincipalName: 'user@gov.bc.ca',
           userEmail: 'user@gov.bc.ca',
           groupId: GROUP_A_ADMINS,
         },
-      });
-      const res4 = await route.delete(deleteUserHandler, '/deleteUser', {
-        queryParams: {
-          licencePlate: plateA,
-          userId: 'kc-target-user',
-          groupId: GROUP_A_ADMINS,
-        },
-      });
+      }),
+      route.delete(deleteUserHandler, '/deleteUser', {
+        queryParams: { licencePlate: targetPlate, userId: 'kc-target-user', groupId: GROUP_A_ADMINS },
+      }),
+    ]);
 
-      expect(res1.status).toBe(401);
-      expect(res2.status).toBe(401);
-      expect(res3.status).toBe(401);
-      expect(res4.status).toBe(401);
-      expect(addToGroupSpy).not.toHaveBeenCalled();
-      expect(delFromGroupSpy).not.toHaveBeenCalled();
+    responses.forEach((res) => expect(res.status).toBe(401));
+    expect(addToGroupSpy).not.toHaveBeenCalled();
+    expect(delFromGroupSpy).not.toHaveBeenCalled();
+  }
+
+  describe('Unauthenticated requests', () => {
+    it('returns 401 on all four routes when unauthenticated', async () => {
+      await mockSessionByIdirGuid();
+      await expectAllRoutesDenied(plateA);
     });
   });
 
   describe('Unauthorized non-member user', () => {
     it('returns 401 on all four routes for a non-member user', async () => {
       await mockSessionByIdirGuid(NON_MEMBER.idirGuid);
-      const { addToGroupSpy, delFromGroupSpy } = mockKeycloakGroups();
-
-      const res1 = await route.get(getGroupRolesNamesHandler, '/getGroupRolesNames', {
-        queryParams: { licencePlate: plateA },
-      });
-      const res2 = await route.get(getUsersListHandler, '/getUsersList', {
-        queryParams: { licencePlate: plateA, role: 'Admin', page: '1', pageSize: '5', searchTerm: '' },
-      });
-      const res3 = await route.put(addUserHandler, '/addUser', null, {
-        queryParams: {
-          licencePlate: plateA,
-          userPrincipalName: 'user@gov.bc.ca',
-          userEmail: 'user@gov.bc.ca',
-          groupId: GROUP_A_ADMINS,
-        },
-      });
-      const res4 = await route.delete(deleteUserHandler, '/deleteUser', {
-        queryParams: {
-          licencePlate: plateA,
-          userId: 'kc-target-user',
-          groupId: GROUP_A_ADMINS,
-        },
-      });
-
-      expect(res1.status).toBe(401);
-      expect(res2.status).toBe(401);
-      expect(res3.status).toBe(401);
-      expect(res4.status).toBe(401);
-      expect(addToGroupSpy).not.toHaveBeenCalled();
-      expect(delFromGroupSpy).not.toHaveBeenCalled();
+      await expectAllRoutesDenied(plateA);
     });
   });
 
   describe('Non-AWS product protection', () => {
     it('returns 401 on all four routes for a non-AWS product even for its owner', async () => {
       await mockSessionByIdirGuid(PO_A.idirGuid);
-      const { addToGroupSpy, delFromGroupSpy } = mockKeycloakGroups();
-
-      const res1 = await route.get(getGroupRolesNamesHandler, '/getGroupRolesNames', {
-        queryParams: { licencePlate: plateAzure },
-      });
-      const res2 = await route.get(getUsersListHandler, '/getUsersList', {
-        queryParams: { licencePlate: plateAzure, role: 'Admin', page: '1', pageSize: '5', searchTerm: '' },
-      });
-      const res3 = await route.put(addUserHandler, '/addUser', null, {
-        queryParams: {
-          licencePlate: plateAzure,
-          userPrincipalName: 'user@gov.bc.ca',
-          userEmail: 'user@gov.bc.ca',
-          groupId: GROUP_A_ADMINS,
-        },
-      });
-      const res4 = await route.delete(deleteUserHandler, '/deleteUser', {
-        queryParams: {
-          licencePlate: plateAzure,
-          userId: 'kc-target-user',
-          groupId: GROUP_A_ADMINS,
-        },
-      });
-
-      expect(res1.status).toBe(401);
-      expect(res2.status).toBe(401);
-      expect(res3.status).toBe(401);
-      expect(res4.status).toBe(401);
-      expect(addToGroupSpy).not.toHaveBeenCalled();
-      expect(delFromGroupSpy).not.toHaveBeenCalled();
+      await expectAllRoutesDenied(plateAzure);
     });
   });
 
@@ -333,7 +277,7 @@ describe('AWS Roles API Routes Access Control', () => {
       expect(usersPayload.groupId).toBe(GROUP_A_ADMINS);
       expect(usersPayload.total).toBe(1);
 
-      const addRes = await route.put(addUserHandler, '/addUser', null, {
+      const addResponse = await route.put(addUserHandler, '/addUser', null, {
         queryParams: {
           licencePlate: plateA,
           userPrincipalName: 'user@gov.bc.ca',
@@ -341,7 +285,7 @@ describe('AWS Roles API Routes Access Control', () => {
           groupId: GROUP_A_ADMINS,
         },
       });
-      expect(addRes.status).toBe(401);
+      expect(addResponse.status).toBe(401);
 
       const delRes = await route.delete(deleteUserHandler, '/deleteUser', {
         queryParams: {

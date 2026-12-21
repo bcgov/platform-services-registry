@@ -22,7 +22,7 @@ export const LICENCE_PLATE_REGEX = /^[a-z0-9]{6}$/i;
 
 export const licencePlateSchema = z.string().regex(LICENCE_PLATE_REGEX, 'Invalid licence plate');
 
-const UPN_REGEX = /^[a-z0-9._+#-]+@[a-z0-9.-]+\.[a-z]{2,}$/i;
+const UPN_REGEX = /^[a-z0-9._+'#-]+@[a-z0-9.-]+\.[a-z]{2,}$/i;
 
 export function isValidUserPrincipalName(value: string): boolean {
   const trimmed = value.trim();
@@ -143,9 +143,7 @@ export const addUserToGroup = async (userId: string, groupId: string) => {
   await kcAdminClient.users.addToGroup({ id: userId, groupId: groupId });
 };
 
-export const createKeyCloakUser = async (
-  userPrincipalName: string,
-): Promise<{ id?: string; email: string } | null> => {
+export const createKeyCloakUser = async (userPrincipalName: string): Promise<{ id?: string; email: string } | null> => {
   try {
     const trimmedUpn = userPrincipalName.trim();
     if (!isValidUserPrincipalName(trimmedUpn)) {
@@ -160,26 +158,38 @@ export const createKeyCloakUser = async (
     }
 
     const userIdirGuid = appUser.idirGuid.toLowerCase();
+    const federatedUsername = `${userIdirGuid}@${AWS_ROLES_IDENTITY_PROVIDER}`;
     await kcAdminClient.auth(credentials);
-    const userRes = await kcAdminClient.users.create({
-      email: appUser.email,
-      username: `${userIdirGuid}@${AWS_ROLES_IDENTITY_PROVIDER}`,
-      enabled: true,
-      firstName: appUser.firstName,
-      lastName: appUser.lastName,
-    });
 
-    await kcAdminClient.users.addToFederatedIdentity({
-      id: userRes.id!,
-      federatedIdentityId: AWS_ROLES_IDENTITY_PROVIDER,
-      federatedIdentity: {
-        identityProvider: AWS_ROLES_IDENTITY_PROVIDER,
-        userId: `${userIdirGuid}@${AWS_ROLES_IDENTITY_PROVIDER}`,
-        userName: `${userIdirGuid}@${AWS_ROLES_IDENTITY_PROVIDER}`,
-      },
-    });
+    let userId: string | undefined;
+    try {
+      const userRes = await kcAdminClient.users.create({
+        email: appUser.email,
+        username: federatedUsername,
+        enabled: true,
+        firstName: appUser.firstName,
+        lastName: appUser.lastName,
+      });
+      userId = userRes.id;
 
-    return { id: userRes.id, email: appUser.email };
+      await kcAdminClient.users.addToFederatedIdentity({
+        id: userRes.id!,
+        federatedIdentityId: AWS_ROLES_IDENTITY_PROVIDER,
+        federatedIdentity: {
+          identityProvider: AWS_ROLES_IDENTITY_PROVIDER,
+          userId: federatedUsername,
+          userName: federatedUsername,
+        },
+      });
+    } catch (createError) {
+      const existingId = await getUserIdByEmail(appUser.email);
+      if (!existingId) {
+        throw createError;
+      }
+      userId = existingId;
+    }
+
+    return { id: userId, email: appUser.email };
   } catch (error) {
     logger.error('createKeyCloakUser:', error);
     return null;
@@ -293,13 +303,17 @@ export async function addUserToGroupByEmail(userPrincipalName: string, userEmail
 
   if (!userId) {
     const createdUser = await createKeyCloakUser(trimmedUpn);
-    if (!createdUser) return;
+    if (!createdUser) {
+      throw new Error('Unable to find or create Keycloak user');
+    }
 
     userId = createdUser.id ?? (await getUserIdByEmail(createdUser.email));
-    if (userId) await addUserToGroup(userId, groupId);
-  } else {
-    await addUserToGroup(userId, groupId);
+    if (!userId) {
+      throw new Error('Unable to resolve Keycloak user id');
+    }
   }
+
+  await addUserToGroup(userId, groupId);
 }
 
 export async function getGroupsNamesByLicencePlate(licencePlate: string) {
