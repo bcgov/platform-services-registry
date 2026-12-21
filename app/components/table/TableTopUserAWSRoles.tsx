@@ -16,7 +16,7 @@ export default function UserAWSRolesTableTop({
   title: string;
   subtitle: string;
   description: string;
-  setOpenAddUser: React.Dispatch<React.SetStateAction<boolean>>;
+  setOpenAddUser?: React.Dispatch<React.SetStateAction<boolean>>;
   roles: tabName[];
 }) {
   const [isPending, startTransition] = useTransition();
@@ -65,7 +65,7 @@ export default function UserAWSRolesTableTop({
           <h1 className="text-lg font-bold leading-6 text-gray-900">{subtitle}</h1>
           <p className="mt-2 text-sm text-gray-700">{description}</p>
         </div>
-        <AddUserButton setOpenAddUser={setOpenAddUser} />
+        {setOpenAddUser && <AddUserButton setOpenAddUser={setOpenAddUser} />}
       </div>
       <div className="flex">
         <PublicUsersTabs roles={roles} />

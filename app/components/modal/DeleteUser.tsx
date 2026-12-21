@@ -5,14 +5,14 @@ import { User } from '@/app/api/public-cloud/aws-roles/helpers';
 interface Props {
   open: boolean;
   setOpen: React.Dispatch<React.SetStateAction<boolean>>;
-  setUserId: React.Dispatch<React.SetStateAction<string>>;
+  onDelete: (id: string) => void;
   person: User;
   userRole: string;
 }
 
-export default function DeleteUserModal({ open, setOpen, setUserId, person, userRole }: Props) {
+export default function DeleteUserModal({ open, setOpen, onDelete, person, userRole }: Props) {
   const handleDeleteUserBtn = () => {
-    setUserId(person.id);
+    onDelete(person.id);
     setOpen(false);
   };
 
