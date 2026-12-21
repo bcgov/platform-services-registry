@@ -37,7 +37,7 @@ spec:
       serviceAccountName: {{ .Values.backup.serviceAccountName | default .Values.serviceAccountName | default .Values.global.serviceAccountName }}
       containers:
       - name: backup-job
-        image: {{ .Values.backup.image.registry }}/{{ .Values.backup.image.repository }}{{- if .Values.backup.image.digest }}@{{ .Values.backup.image.digest }}{{- else }}:{{ .Values.backup.image.tag }}{{- end }}
+        image: {{ include "main.backupImage" . | quote }}
         imagePullPolicy: {{ .Values.backup.image.pullPolicy | default "IfNotPresent" }}
         command: [/bin/sh, -c]
         args:

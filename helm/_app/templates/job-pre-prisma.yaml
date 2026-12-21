@@ -1,4 +1,4 @@
-{{- if and (gt .Release.Revision 1) (not .Values.maintenance.enabled) .Values.migration.enabled }}
+{{- if and (or (gt .Release.Revision 1) .Release.IsUpgrade) (not .Values.maintenance.enabled) .Values.migration.enabled }}
 apiVersion: batch/v1
 kind: Job
 metadata:

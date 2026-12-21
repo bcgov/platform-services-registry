@@ -33,13 +33,16 @@ spec:
     matchLabels:
       app.kubernetes.io/name: {{ $appName }}
       app.kubernetes.io/instance: {{ $release }}
+      app.kubernetes.io/component: {{ ternary "maintenance" "application" .Values.app.maintenance.enabled }}
   policyTypes:
     - Ingress
   ingress:
     - from:
+        {{- if (.Values.app.route | default dict).enabled }}
         - namespaceSelector:
             matchLabels:
               network.openshift.io/policy-group: ingress
+        {{- end }}
         - namespaceSelector:
             matchLabels:
               environment: tools
@@ -56,7 +59,7 @@ spec:
         {{- end }}
       ports:
         - protocol: TCP
-          port: 3000
+          port: {{ (.Values.app.service | default dict).port | default 3000 }}
 {{- end }}
 {{- if .Values.mongodb.enabled }}
 ---
@@ -130,7 +133,7 @@ spec:
               app.kubernetes.io/component: application
       ports:
         - protocol: TCP
-          port: 8080
+          port: {{ .Values.weasyprint.service.port }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -145,7 +148,7 @@ spec:
     - Egress
   egress: []
 {{- end }}
-{{- if .Values.email.enabled }}
+{{- if and .Values.email.enabled (.Values.email.route | default dict).enabled }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -165,7 +168,7 @@ spec:
               network.openshift.io/policy-group: ingress
       ports:
         - protocol: TCP
-          port: 3000
+          port: {{ .Values.email.service.port }}
 {{- end }}
 {{- $mailpitRouteEnabled := (.Values.mailpit.route | default dict).enabled -}}
 {{- if and .Values.mailpit.enabled (or $mailpitRouteEnabled $chesMock.enabled) }}
@@ -189,7 +192,7 @@ spec:
               network.openshift.io/policy-group: ingress
       ports:
         - protocol: TCP
-          port: 8025
+          port: {{ .Values.mailpit.service.http.port }}
     {{- end }}
     {{- if $chesMock.enabled }}
     - from:
@@ -199,7 +202,7 @@ spec:
               app.kubernetes.io/instance: {{ $release }}
       ports:
         - protocol: TCP
-          port: 1025
+          port: {{ .Values.mailpit.service.smtp.port }}
     {{- end }}
 {{- end }}
 {{- if $chesMock.enabled }}
@@ -237,7 +240,7 @@ spec:
         {{- end }}
       ports:
         - protocol: TCP
-          port: 3025
+          port: {{ $chesMock.service.port }}
 {{- end }}
 {{- if .Values.nats.enabled }}
 ---

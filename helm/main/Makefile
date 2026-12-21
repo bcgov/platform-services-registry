@@ -48,7 +48,7 @@ upgrade:
 .PHONY: upgrade-db
 upgrade-db: helm-dep
 upgrade-db:
-	@helm upgrade --reuse-values "${NAME}" . -n "${NAMESPACE}" --set app.migration.enabled=false --timeout $(HELM_TIMEOUT)
+	@helm upgrade --reset-then-reuse-values "${NAME}" . -n "${NAMESPACE}" --set app.migration.enabled=false --timeout $(HELM_TIMEOUT)
 
 .PHONY: lint
 lint: helm-dep

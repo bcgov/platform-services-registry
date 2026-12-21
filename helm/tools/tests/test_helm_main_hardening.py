@@ -18,6 +18,9 @@ VALUES_YAML = "values.yaml"
 VAULT_SA = "101ed4-vault"
 
 APP_NAME = "pltsvc-app"
+MIGRATION_JOBS = (f"{APP_NAME}-pre-prisma", f"{APP_NAME}-pre-data-migrations")
+# Supply offline placeholders for Bitnami's existing-credential checks without disabling auth.
+UPGRADE_ARGS = ["--is-upgrade", "--set", "mongodb.auth.rootPassword=render-only,mongodb.auth.replicaSetKey=render-only"]
 BACKUP_DEPLOY_NAME = "pltsvc-db-backup"
 PRE_BACKUP_JOB_NAME = "pltsvc-pre-db-backup"
 MAILPIT_NAME = "pltsvc-mailpit"
@@ -101,7 +104,7 @@ def _match_expression(expr: dict[str, Any], labels: dict[str, str]) -> bool:
         return key in labels
     if op == "DoesNotExist":
         return key not in labels
-    return True
+    raise ValueError(f"Unexpected selector operator {op}")
 
 
 def _selector_matches(selector: dict[str, Any] | None, labels: dict[str, str]) -> bool:
@@ -121,7 +124,7 @@ def _is_openshift_ingress_peer(peer: dict[str, Any]) -> bool:
 
 def _is_tools_namespace_peer(peer: dict[str, Any]) -> bool:
     ns_labels = (peer.get("namespaceSelector") or {}).get("matchLabels") or {}
-    return ns_labels.get("kubernetes.io/metadata.name") == "101ed4-tools" or ns_labels.get("environment") == "tools"
+    return ns_labels == {"kubernetes.io/metadata.name": "101ed4-tools", "environment": "tools", "name": "101ed4"}
 
 
 def _find_workload(docs: list[dict[str, Any]], kind: str, name: str) -> dict[str, Any]:
@@ -186,22 +189,26 @@ def rendered_main(prepared_main_dir: Path) -> dict[str, list[dict[str, Any]]]:
 
 @pytest.fixture(scope="module")
 def rendered_main_upgrade(prepared_main_dir: Path) -> dict[str, list[dict[str, Any]]]:
-    # Bitnami's mongodb secret template requires existing credentials on --is-upgrade when no cluster
-    # lookup is available; disabling mongodb.auth only affects Secret rendering, not backup/netpol templates.
-    upgrade_args = ["--is-upgrade", "--set", "mongodb.auth.enabled=false"]
-    return {env: _render_main_env(prepared_main_dir, env, extra_args=upgrade_args) for env in MAIN_ENVS}
+    return {env: _render_main_env(prepared_main_dir, env, extra_args=UPGRADE_ARGS) for env in MAIN_ENVS}
+
+
+def _assert_app_ingress(docs: list[dict[str, Any]], deployment: str) -> None:
+    policy = _find_workload(docs, "NetworkPolicy", "pltsvc-app-ingress")["spec"]
+    service = _find_workload(docs, "Service", APP_NAME)["spec"]
+    assert policy["podSelector"] == {"matchLabels": service["selector"]}
+    assert _selector_matches(policy["podSelector"], _pod_labels(_find_workload(docs, "Deployment", deployment)))
+    assert (APP_NAME, service["ports"][0]["port"]) in _openshift_routed_targets(docs)
 
 
 class TestDevOnlyMocksAndMailpitRoute:
     @pytest.mark.parametrize("env", ["test", "prod"])
-    def test_mailpit_and_ches_mock_absent_outside_dev(
-        self, rendered_main: dict[str, list[dict[str, Any]]], env: str
-    ) -> None:
+    def test_mock_services_absent_outside_dev(self, rendered_main: dict[str, list[dict[str, Any]]], env: str) -> None:
         for doc in rendered_main[env]:
             name = doc.get("metadata", {}).get("name", "")
             kind = doc.get("kind", "")
             assert "mailpit" not in name, f"Unexpected mailpit resource {kind}/{name} in {env}"
             assert "ches-mock" not in name, f"Unexpected ches-mock resource {kind}/{name} in {env}"
+            assert "mock-nats" not in name, f"Unexpected mock NATS resource {kind}/{name} in {env}"
 
     def test_dev_renders_internal_mailpit_without_public_route_or_router_ingress(
         self, rendered_main: dict[str, list[dict[str, Any]]]
@@ -221,7 +228,10 @@ class TestDevOnlyMocksAndMailpitRoute:
         peers = rules[0].get("from") or []
         assert not any(_is_openshift_ingress_peer(p) for p in peers)
         ches_labels = _pod_labels(_find_workload(docs, "Deployment", CHES_MOCK_NAME))
-        assert any(_selector_matches(p.get("podSelector"), ches_labels) for p in peers)
+        assert len(peers) == 1 and "namespaceSelector" not in peers[0]
+        assert _selector_matches(peers[0]["podSelector"], ches_labels)
+        mailpit = _find_workload(docs, "Deployment", MAILPIT_NAME)
+        assert _selector_matches(mailpit_np["spec"]["podSelector"], _pod_labels(mailpit))
 
     def test_mailpit_route_toggle_controls_route_and_router_ingress(self, prepared_main_dir: Path) -> None:
         enabled_docs = _render_main_env(prepared_main_dir, "dev", extra_args=["--set", "mailpit.route.enabled=true"])
@@ -256,53 +266,47 @@ class TestServiceAccountScoping:
         upgrade_docs = rendered_main_upgrade[env]
         assert _pod_spec(_find_workload(docs, "Deployment", APP_NAME)).get("serviceAccountName") == VAULT_SA
         assert _pod_spec(_find_workload(docs, "Deployment", BACKUP_DEPLOY_NAME)).get("serviceAccountName") == VAULT_SA
-        assert _pod_spec(_find_workload(upgrade_docs, "Job", PRE_BACKUP_JOB_NAME)).get("serviceAccountName") == VAULT_SA
+        for job in (*MIGRATION_JOBS, PRE_BACKUP_JOB_NAME):
+            assert _pod_spec(_find_workload(upgrade_docs, "Job", job))["serviceAccountName"] == VAULT_SA
 
         if env == "dev":
             nats_prov = _find_workload(docs, "Deployment", NATS_PROVISION_NAME)
             assert _pod_spec(nats_prov).get("serviceAccountName") == VAULT_SA
 
     @pytest.mark.parametrize("env", MAIN_ENVS)
-    def test_non_vault_workloads_never_use_vault_service_account(
+    def test_non_vault_workloads_disable_token_automount(
         self, rendered_main: dict[str, list[dict[str, Any]]], env: str
     ) -> None:
-        non_vault_names = {
-            WEASYPRINT_NAME,
-            MAILPIT_NAME,
-            CHES_MOCK_NAME,
-            EMAIL_NAME,
-            NATS_NAME,
-            MONGODB_NAME,
-            MONGODB_ARBITER_NAME,
-        }
-        seen = set()
-        for doc in rendered_main[env]:
-            if doc.get("kind") not in ("Deployment", "StatefulSet", "Job"):
+        docs = rendered_main[env]
+        for doc in docs:
+            if doc["kind"] not in ("Deployment", "StatefulSet", "Job"):
                 continue
             name = doc["metadata"]["name"]
-            if name in non_vault_names:
-                seen.add(name)
-                sa = _pod_spec(doc).get("serviceAccountName")
-                assert sa != VAULT_SA, f"{doc['kind']}/{name} in {env} must not use {VAULT_SA}"
-        assert WEASYPRINT_NAME in seen
-        assert MONGODB_NAME in seen
+            if name in (APP_NAME, BACKUP_DEPLOY_NAME, NATS_PROVISION_NAME):
+                continue
+            spec = _pod_spec(doc)
+            assert spec.get("serviceAccountName") != VAULT_SA
+            automount = spec.get("automountServiceAccountToken")
+            if automount is None:
+                account = _find_workload(docs, "ServiceAccount", spec["serviceAccountName"])
+                automount = account.get("automountServiceAccountToken")
+            assert automount is False, f"{name} in {env} must disable token automount"
 
-    def test_non_vault_subcharts_disable_service_account_token_automount(
-        self, rendered_main: dict[str, list[dict[str, Any]]]
-    ) -> None:
-        dev_docs = rendered_main["dev"]
-        for name in (MAILPIT_NAME, CHES_MOCK_NAME, EMAIL_NAME, NATS_NAME):
-            pod_spec = _pod_spec(_find_workload(dev_docs, "Deployment", name))
-            assert (
-                pod_spec.get("automountServiceAccountToken") is False
-            ), f"Deployment/{name} must set automountServiceAccountToken: false"
-            assert pod_spec.get("serviceAccountName") != VAULT_SA
-
-    def test_maintenance_deployment_disables_token_automount(self, prepared_main_dir: Path) -> None:
-        docs = _render_main_env(prepared_main_dir, "prod", extra_args=["--set", "app.maintenance.enabled=true"])
-        pod_spec = _pod_spec(_find_workload(docs, "Deployment", f"{APP_NAME}-maintenance"))
-        assert pod_spec.get("automountServiceAccountToken") is False
-        assert pod_spec.get("serviceAccountName") != VAULT_SA
+    @pytest.mark.parametrize("env", MAIN_ENVS)
+    def test_maintenance_only_routes_to_the_tokenless_maintenance_pod(self, prepared_main_dir: Path, env: str) -> None:
+        docs = _render_main_env(
+            prepared_main_dir, env, extra_args=[*UPGRADE_ARGS, "--set", "app.maintenance.enabled=true"]
+        )
+        deployment = f"{APP_NAME}-maintenance"
+        _assert_app_ingress(docs, deployment)
+        maintenance = _find_workload(docs, "Deployment", deployment)
+        assert _pod_spec(maintenance).get("automountServiceAccountToken") is False
+        assert _pod_spec(maintenance).get("serviceAccountName") != VAULT_SA
+        assert not any(d["metadata"]["name"] in MIGRATION_JOBS for d in docs)
+        mongo = _find_workload(docs, "NetworkPolicy", "pltsvc-mongodb-ingress")
+        for peer in mongo["spec"]["ingress"][0]["from"]:
+            if "namespaceSelector" not in peer:
+                assert not _selector_matches(peer["podSelector"], _pod_labels(maintenance))
 
 
 class TestBackupImageParameterization:
@@ -347,9 +351,7 @@ class TestBackupImageParameterization:
             prepared_main_dir,
             "prod",
             extra_args=[
-                "--is-upgrade",
-                "--set",
-                "mongodb.auth.enabled=false",
+                *UPGRADE_ARGS,
                 "--set",
                 f"backup.image.digest={SAMPLE_DIGEST}",
                 "--set",
@@ -362,12 +364,68 @@ class TestBackupImageParameterization:
             assert container["image"] == expected_image
             assert container["imagePullPolicy"] == "Always"
 
+    def test_malformed_backup_digest_fails_rendering(self, prepared_main_dir: Path) -> None:
+        with pytest.raises(subprocess.CalledProcessError) as error:
+            _render_main_env(prepared_main_dir, "dev", extra_args=["--set", "backup.image.digest=sha256:bad"])
+        assert "backup.image.digest" in error.value.stderr
+
 
 class TestMainNetworkPolicies:
+    @pytest.mark.parametrize(
+        ("policy", "target", "port", "sources"),
+        [
+            ("nats", NATS_NAME, 4222, {APP_NAME, NATS_PROVISION_NAME}),
+            ("app", APP_NAME, 3000, {NATS_PROVISION_NAME}),
+            ("ches-mock", CHES_MOCK_NAME, 3025, {APP_NAME}),
+            ("mailpit", MAILPIT_NAME, 1025, {CHES_MOCK_NAME}),
+        ],
+    )
+    def test_dev_internal_traffic_matches_rendered_pods(
+        self,
+        rendered_main_upgrade: dict[str, list[dict[str, Any]]],
+        policy: str,
+        target: str,
+        port: int,
+        sources: set[str],
+    ) -> None:
+        docs = rendered_main_upgrade["dev"]
+        spec = _find_workload(docs, "NetworkPolicy", f"pltsvc-{policy}-ingress")["spec"]
+        assert _selector_matches(spec["podSelector"], _pod_labels(_find_workload(docs, "Deployment", target)))
+        (rule,) = spec["ingress"]
+        assert rule["ports"] == [{"protocol": "TCP", "port": port}]
+        peers = [peer["podSelector"] for peer in rule["from"] if "namespaceSelector" not in peer]
+        allowed = {
+            doc["metadata"]["name"]
+            for doc in docs
+            if doc["kind"] in ("Deployment", "Job", "StatefulSet")
+            and any(_selector_matches(peer, _pod_labels(doc)) for peer in peers)
+        }
+        assert allowed == sources
+
+    def test_disabled_routes_have_no_router_access(self, prepared_main_dir: Path) -> None:
+        docs = _render_main_env(
+            prepared_main_dir, "dev", extra_args=["--set", "app.route.enabled=false,email.route.enabled=false"]
+        )
+        assert not _openshift_routed_targets(docs)
+
+    @pytest.mark.parametrize("env", MAIN_ENVS)
+    def test_app_ingress_excludes_migrations(
+        self, rendered_main_upgrade: dict[str, list[dict[str, Any]]], env: str
+    ) -> None:
+        docs = rendered_main_upgrade[env]
+        _assert_app_ingress(docs, APP_NAME)
+        for name in MIGRATION_JOBS:
+            labels = _pod_labels(_find_workload(docs, "Job", name))
+            for policy in _network_policies(docs):
+                if _selector_matches(policy["spec"]["podSelector"], labels):
+                    assert not policy["spec"].get("ingress")
+
     @pytest.mark.parametrize("env", MAIN_ENVS)
     def test_no_catch_all_pod_selector_allows_ingress(
         self, rendered_main: dict[str, list[dict[str, Any]]], env: str
     ) -> None:
+        deny = _find_workload(rendered_main[env], "NetworkPolicy", "pltsvc-default-deny-ingress")
+        assert deny["spec"] == {"podSelector": {}, "policyTypes": ["Ingress"], "ingress": []}
         for np in _network_policies(rendered_main[env]):
             spec = np["spec"]
             if spec.get("podSelector") == {}:
@@ -494,11 +552,12 @@ class TestMainNetworkPolicies:
         assert peers, "MongoDB ingress rule must explicitly restrict peers"
 
         same_ns_selectors = [p["podSelector"] for p in peers if "namespaceSelector" not in p and "podSelector" in p]
-        for allowed_labels in (mongo_labels, app_labels, backup_labels, pre_backup_labels):
+        migrations = [_pod_labels(_find_workload(rendered_main_upgrade[env], "Job", name)) for name in MIGRATION_JOBS]
+        for allowed_labels in (mongo_labels, arbiter_labels, app_labels, backup_labels, pre_backup_labels, *migrations):
             assert any(_selector_matches(s, allowed_labels) for s in same_ns_selectors)
         assert not any(_selector_matches(s, weasy_labels) for s in same_ns_selectors)
 
-        for blocked_name in (EMAIL_NAME, MAILPIT_NAME, CHES_MOCK_NAME, NATS_NAME):
+        for blocked_name in (EMAIL_NAME, MAILPIT_NAME, CHES_MOCK_NAME, NATS_NAME, NATS_PROVISION_NAME):
             matches = [
                 d for d in docs if d.get("kind") == "Deployment" and d.get("metadata", {}).get("name") == blocked_name
             ]
