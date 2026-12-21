@@ -14,3 +14,16 @@ def secret_env_var(name: str, key: str | None = None) -> V1EnvVar:
             )
         ),
     )
+
+
+SONARSCAN_SECRET_KEYS = ("GH_TOKEN", "SONARQUBE_URL", "SONARQUBE_TOKEN", "SONARQUBE_USER", "SONARQUBE_PASS")
+
+
+def sonarscan_env_vars(fetch_task_id: str, index: int, context: str) -> list[V1EnvVar]:
+    """Env vars for a sonarscan runner pod; secrets come from the airflow-variables Secret."""
+    projects = "{{" + "ti.xcom_pull(task_ids='{}', key='{}')".format(fetch_task_id, index) + "}}"
+    return [
+        V1EnvVar(name="PROJECTS", value=projects),
+        V1EnvVar(name="CONTEXT", value=context),
+        *(secret_env_var(key) for key in SONARSCAN_SECRET_KEYS),
+    ]

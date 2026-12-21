@@ -7,14 +7,8 @@ from airflow.providers.cncf.kubernetes.operators.pod import (
 )
 from airflow.utils.trigger_rule import TriggerRule
 from _task_failure_callback import send_alert
-from kubernetes.client import (
-    V1EnvVar,
-    V1PersistentVolumeClaimVolumeSource,
-    V1ResourceRequirements,
-    V1Volume,
-    V1VolumeMount,
-)
-from _k8s_env import secret_env_var
+from kubernetes.client import V1VolumeMount, V1Volume, V1ResourceRequirements, V1PersistentVolumeClaimVolumeSource
+from _k8s_env import sonarscan_env_vars
 from _projects import fetch_sonarscan_projects_from_env, load_sonarscan_results
 
 YESTERDAY = datetime.now() - timedelta(days=1)
@@ -54,20 +48,7 @@ with DAG(
                 name="sonarscan-{}".format(i),
                 namespace="101ed4-tools",
                 image="ghcr.io/bcgov/pltsvc-secdashboard-sonarscan:d45cd18c9c1eb5c5fcb4f0e82f47e980092c53a3",
-                env_vars=[
-                    V1EnvVar(
-                        name="PROJECTS",
-                        value="{{"
-                        + "ti.xcom_pull(task_ids='fetch-sonarscan-projects-test', key='{}')".format(i)
-                        + "}}",
-                    ),
-                    V1EnvVar(name="CONTEXT", value=MONGO_CONN_ID),
-                    secret_env_var("GH_TOKEN"),
-                    secret_env_var("SONARQUBE_URL"),
-                    secret_env_var("SONARQUBE_TOKEN"),
-                    secret_env_var("SONARQUBE_USER"),
-                    secret_env_var("SONARQUBE_PASS"),
-                ],
+                env_vars=sonarscan_env_vars("fetch-sonarscan-projects-test", i, MONGO_CONN_ID),
                 container_resources=V1ResourceRequirements(
                     limits={"memory": "3Gi", "cpu": "1000m"},
                     requests={"memory": "500Mi", "cpu": "50m"},
