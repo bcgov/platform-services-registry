@@ -547,6 +547,9 @@ importers:
       jest:
         specifier: ^30.4.2
         version: 30.5.2(@types/node@26.6.11)(babel-plugin-macros@3.1.0)(supports-color@8.1.1)(ts-node@10.9.2(@types/node@26.6.11)(typescript@6.0.3))
+      jest-environment-jsdom:
+        specifier: ^30.0.0
+        version: 30.5.2(canvas@3.2.4)(supports-color@8.1.1)
       jest-mock:
         specifier: ^30.4.1
         version: 30.5.2
@@ -15318,7 +15321,7 @@ snapshots:
       whatwg-encoding: 3.1.1
       whatwg-mimetype: 4.0.0
       whatwg-url: 14.2.0
-      ws: 8.21.3
+      ws: 8.23.0
       xml-name-validator: 5.0.0
     optionalDependencies:
       canvas: 3.2.4

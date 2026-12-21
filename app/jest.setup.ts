@@ -54,6 +54,7 @@ jest.mock('@/services/keycloak/app-realm', () => ({
   findClient: jest.fn(async () => null),
   findUser: jest.fn(async () => SERVICE_ACCOUNT_DATA.user),
   findUsersByClientRole: jest.fn(async () => []),
+  listUsersByRoles: jest.fn(() => Promise.resolve({ users: [], usersByRole: {} })),
   findUserEmailsByAuthRole: jest.fn(async () => []),
 }));
 
