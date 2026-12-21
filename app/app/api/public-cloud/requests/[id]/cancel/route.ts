@@ -72,19 +72,29 @@ export const POST = apiHandler(async ({ pathParams, body, session }) => {
   ];
 
   if (type === RequestType.CREATE) {
+    const billings = await prisma.publicCloudBilling.findMany({
+      where: { licencePlate },
+      select: { id: true },
+    });
+
     proms.push(
       prisma.publicCloudBilling.deleteMany({
         where: { licencePlate },
       }),
       prisma.task.deleteMany({
         where: {
-          type: { in: [TaskType.SIGN_PUBLIC_CLOUD_MOU, TaskType.REVIEW_PUBLIC_CLOUD_MOU] },
-          status: { in: [TaskStatus.ASSIGNED, TaskStatus.STARTED] },
-          data: {
-            equals: {
-              licencePlate,
-            },
+          type: {
+            in: [TaskType.SIGN_PUBLIC_CLOUD_MOU, TaskType.REVIEW_PUBLIC_CLOUD_MOU],
           },
+          status: {
+            in: [TaskStatus.ASSIGNED, TaskStatus.STARTED],
+          },
+          OR: [
+            { data: { equals: { licencePlate } } },
+            ...billings.map(({ id }) => ({
+              data: { equals: { licencePlate, billingId: id } },
+            })),
+          ],
         },
       }),
     );

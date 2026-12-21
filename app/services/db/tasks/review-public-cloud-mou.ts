@@ -37,53 +37,51 @@ export async function sendTaskEmail(data: CreateTaskData) {
 export async function createTask(data: CreateTaskData) {
   if (!isValidData(data)) return null;
 
-  const taskProm = prisma.task.create({
+  const task = await prisma.task.create({
     data: {
       type,
       status: TaskStatus.ASSIGNED,
       roles: [GlobalRole.BillingReviewer],
       data: {
         licencePlate: data.billing.licencePlate,
+        billingId: data.billing.id,
       },
     },
   });
 
-  const emailProm = sendTaskEmail(data);
+  try {
+    await sendTaskEmail(data);
+  } catch (error) {
+    console.error('Failed to send Public Cloud eMOU review notification:', error);
+  }
 
-  const [task] = await Promise.all([taskProm, emailProm]);
   return task;
 }
-
 export interface CloseTaskData {
+  taskId: string;
   licencePlate: string;
+  billingId: string;
   session: Session;
   decision: 'APPROVE' | 'REJECT';
 }
 
 export async function closeTask(data: CloseTaskData) {
-  const { licencePlate, session, decision } = data;
+  const { taskId, session, decision } = data;
 
-  const taskProm = prisma.task.updateMany({
+  const result = await prisma.task.updateMany({
     where: {
+      id: taskId,
       type,
       status: { in: [TaskStatus.ASSIGNED, TaskStatus.STARTED] },
       OR: [{ userIds: { has: session.user.id } }, { roles: { hasSome: session.roles } }],
-      data: {
-        equals: {
-          licencePlate,
-        },
-      },
     },
     data: {
       status: TaskStatus.COMPLETED,
       completedAt: new Date(),
       completedBy: session.user.id,
-      closedMetadata: {
-        decision,
-      },
+      closedMetadata: { decision },
     },
   });
 
-  const [tasks] = await Promise.all([taskProm]);
-  return tasks.count;
+  return result.count;
 }
