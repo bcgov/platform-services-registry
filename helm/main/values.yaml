@@ -23,8 +23,6 @@ global:
     "SECURE_HEADERS": "true"
     "AUTH_TRUST_HOST": "true"
 
-  serviceAccountName: 101ed4-vault
-
 nameOverride: pltsvc
 fullnameOverride: pltsvc
 
@@ -32,6 +30,7 @@ serviceAccountName:
 
 app:
   enabled: true
+  serviceAccountName: 101ed4-vault
   image:
     pullPolicy: IfNotPresent
 
@@ -130,6 +129,9 @@ mongodb:
   containerSecurityContext:
     enabled: false
 
+  networkPolicy:
+    enabled: false
+
   arbiter:
     enabled: true
     image:
@@ -144,6 +146,16 @@ mongodb:
 
 backup:
   enabled: true
+  serviceAccountName: 101ed4-vault
+  # Mirror or build the database-tools image (providing mongo-archive / mongo-unarchive)
+  # to ghcr.io/bcgov/pltsvc-tools-database-tools before deploying, and optionally set an
+  # immutable sha256 digest to pin releases.
+  image:
+    registry: ghcr.io
+    repository: bcgov/pltsvc-tools-database-tools
+    tag: "0.11.1"
+    digest: ""
+    pullPolicy: IfNotPresent
   cronExpression: 0 1 * * *
   storageSize: 10Gi
   rocketchatPrefix:
@@ -165,6 +177,7 @@ nats:
 
 nats-provision:
   enabled: false
+  serviceAccountName: 101ed4-vault
   image:
     pullPolicy: IfNotPresent
 
@@ -194,15 +207,18 @@ weasyprint:
   fullnameOverride: weasyprint
 
 mailpit:
-  enabled: true
+  enabled: false
   image:
     pullPolicy: IfNotPresent
+
+  route:
+    enabled: false
 
   nameOverride: pltsvc-mailpit
   fullnameOverride: pltsvc-mailpit
 
 ches-mock:
-  enabled: true
+  enabled: false
   image:
     tag: latest
     pullPolicy: Always

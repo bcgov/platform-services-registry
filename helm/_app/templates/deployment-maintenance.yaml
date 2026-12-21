@@ -17,6 +17,7 @@ spec:
         {{- include "app.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: maintenance
     spec:
+      automountServiceAccountToken: false
       containers:
         - name: maintenance
           image: "{{ .Values.maintenance.image.repository }}:{{ .Values.maintenance.image.tag }}"

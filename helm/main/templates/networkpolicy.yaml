@@ -1,45 +1,271 @@
+{{- $fullname := include "main.fullname" . -}}
+{{- $mainName := include "main.name" . -}}
+{{- $release := .Release.Name -}}
+{{- $licencePlate := .Values.global.licencePlate | default "101ed4" -}}
+{{- $appName := .Values.app.nameOverride | default "pltsvc-app" -}}
+{{- $mongodbName := .Values.mongodb.nameOverride | default "pltsvc-mongodb" -}}
+{{- $weasyprintName := .Values.weasyprint.nameOverride | default "weasyprint" -}}
+{{- $emailName := .Values.email.nameOverride | default "pltsvc-email" -}}
+{{- $mailpitName := .Values.mailpit.nameOverride | default "pltsvc-mailpit" -}}
+{{- $chesMock := index .Values "ches-mock" | default dict -}}
+{{- $chesMockName := $chesMock.nameOverride | default "pltsvc-ches-mock" -}}
+{{- $natsName := .Values.nats.nameOverride | default "pltsvc-mock-nats" -}}
+{{- $natsProvision := index .Values "nats-provision" | default dict -}}
+{{- $natsProvisionName := $natsProvision.nameOverride | default "pltsvc-mock-nats-provision" -}}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: {{ include "main.fullname" . }}-allow-from-openshift-ingress
+  name: {{ $fullname }}-default-deny-ingress
 spec:
-  # This policy allows any pod with a route & service combination
-  # to accept traffic from the OpenShift router pods. This is
-  # required for things outside of OpenShift (like the Internet)
-  # to reach your pods.
+  # Deny all ingress by default; explicit workload-scoped policies below allow required traffic.
+  podSelector: {}
+  policyTypes:
+    - Ingress
+  ingress: []
+{{- if .Values.app.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-app-ingress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $appName }}
+      app.kubernetes.io/instance: {{ $release }}
+  policyTypes:
+    - Ingress
   ingress:
     - from:
         - namespaceSelector:
             matchLabels:
               network.openshift.io/policy-group: ingress
-  podSelector: {}
-  policyTypes:
-    - Ingress
+        - namespaceSelector:
+            matchLabels:
+              environment: tools
+              kubernetes.io/metadata.name: {{ $licencePlate }}-tools
+              name: {{ $licencePlate }}
+          podSelector:
+            matchLabels:
+              tier: airflow
+        {{- if $natsProvision.enabled }}
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $natsProvisionName }}
+              app.kubernetes.io/instance: {{ $release }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: 3000
+{{- end }}
+{{- if .Values.mongodb.enabled }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: {{ include "main.fullname" . }}-allow-same-namespace
+  name: {{ $fullname }}-mongodb-ingress
 spec:
-  podSelector: {}
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $mongodbName }}
+      app.kubernetes.io/instance: {{ $release }}
+  policyTypes:
+    - Ingress
   ingress:
     - from:
-        - podSelector: {}
-  policyTypes:
-    - Ingress
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $mongodbName }}
+              app.kubernetes.io/instance: {{ $release }}
+        {{- if .Values.app.enabled }}
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $appName }}
+              app.kubernetes.io/instance: {{ $release }}
+            matchExpressions:
+              - key: app.kubernetes.io/component
+                operator: In
+                values:
+                  - application
+                  - pre-data-migrations
+                  - pre-prisma
+        {{- end }}
+        {{- if .Values.backup.enabled }}
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $mainName }}
+              app.kubernetes.io/instance: {{ $release }}
+        {{- end }}
+        - namespaceSelector:
+            matchLabels:
+              environment: tools
+              kubernetes.io/metadata.name: {{ $licencePlate }}-tools
+              name: {{ $licencePlate }}
+          podSelector:
+            matchLabels:
+              tier: airflow
+      ports:
+        - protocol: TCP
+          port: 27017
+{{- end }}
+{{- if .Values.weasyprint.enabled }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: {{ include "main.fullname" . }}-allow-airflow
+  name: {{ $fullname }}-weasyprint-ingress
 spec:
-  podSelector: {}
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $weasyprintName }}
+      app.kubernetes.io/instance: {{ $release }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $appName }}
+              app.kubernetes.io/instance: {{ $release }}
+              app.kubernetes.io/component: application
+      ports:
+        - protocol: TCP
+          port: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-weasyprint-deny-egress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $weasyprintName }}
+      app.kubernetes.io/instance: {{ $release }}
+  policyTypes:
+    - Egress
+  egress: []
+{{- end }}
+{{- if .Values.email.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-email-ingress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $emailName }}
+      app.kubernetes.io/instance: {{ $release }}
+  policyTypes:
+    - Ingress
   ingress:
     - from:
         - namespaceSelector:
             matchLabels:
-              environment: tools
-              kubernetes.io/metadata.name: 101ed4-tools
-              name: 101ed4
+              network.openshift.io/policy-group: ingress
+      ports:
+        - protocol: TCP
+          port: 3000
+{{- end }}
+{{- $mailpitRouteEnabled := (.Values.mailpit.route | default dict).enabled -}}
+{{- if and .Values.mailpit.enabled (or $mailpitRouteEnabled $chesMock.enabled) }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-mailpit-ingress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $mailpitName }}
+      app.kubernetes.io/instance: {{ $release }}
   policyTypes:
     - Ingress
+  ingress:
+    {{- if $mailpitRouteEnabled }}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              network.openshift.io/policy-group: ingress
+      ports:
+        - protocol: TCP
+          port: 8025
+    {{- end }}
+    {{- if $chesMock.enabled }}
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $chesMockName }}
+              app.kubernetes.io/instance: {{ $release }}
+      ports:
+        - protocol: TCP
+          port: 1025
+    {{- end }}
+{{- end }}
+{{- if $chesMock.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-ches-mock-ingress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $chesMockName }}
+      app.kubernetes.io/instance: {{ $release }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $appName }}
+              app.kubernetes.io/instance: {{ $release }}
+              app.kubernetes.io/component: application
+        - namespaceSelector:
+            matchLabels:
+              environment: tools
+              kubernetes.io/metadata.name: {{ $licencePlate }}-tools
+              name: {{ $licencePlate }}
+          podSelector:
+            matchLabels:
+              tier: airflow
+        {{- if ($chesMock.route | default dict).enabled }}
+        - namespaceSelector:
+            matchLabels:
+              network.openshift.io/policy-group: ingress
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: 3025
+{{- end }}
+{{- if .Values.nats.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-nats-ingress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $natsName }}
+      app.kubernetes.io/instance: {{ $release }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $appName }}
+              app.kubernetes.io/instance: {{ $release }}
+              app.kubernetes.io/component: application
+        {{- if $natsProvision.enabled }}
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $natsProvisionName }}
+              app.kubernetes.io/instance: {{ $release }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: 4222
+{{- end }}

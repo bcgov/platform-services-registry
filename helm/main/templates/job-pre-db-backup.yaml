@@ -1,7 +1,7 @@
 {{- $secretName := printf "%s-%s" (include "main.fullname" .) "mongodb" }}
 {{- $secret := (lookup "v1" "Secret" .Release.Namespace $secretName ) }}
 
-{{- if and (gt .Release.Revision 1) .Values.mongodb.enabled .Values.backup.enabled }}
+{{- if and (or (gt .Release.Revision 1) .Release.IsUpgrade) .Values.mongodb.enabled .Values.backup.enabled }}
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -18,6 +18,8 @@ spec:
   template:
     metadata:
       name: {{ include "app.fullname" . }}-pre-db-backup
+      labels:
+        {{- include "main.labels" . | nindent 8 }}
       annotations:
       {{- $podAnnotations := merge (.Values.podAnnotations | default dict) (.Values.global.vault.podAnnotations | default dict) -}}
       {{- with $podAnnotations }}
@@ -35,11 +37,11 @@ spec:
     spec:
       activeDeadlineSeconds: 1800
       restartPolicy: Never
-      serviceAccountName: {{ default .Values.global.serviceAccountName .Values.serviceAccountName }}
+      serviceAccountName: {{ .Values.backup.serviceAccountName | default .Values.serviceAccountName | default .Values.global.serviceAccountName }}
       containers:
         - name: {{ include "app.fullname" . }}-pre-db-backup
-          image: ghcr.io/egose/database-tools:0.11.1
-          imagePullPolicy: IfNotPresent
+          image: {{ .Values.backup.image.registry }}/{{ .Values.backup.image.repository }}{{- if .Values.backup.image.digest }}@{{ .Values.backup.image.digest }}{{- else }}:{{ .Values.backup.image.tag }}{{- end }}
+          imagePullPolicy: {{ .Values.backup.image.pullPolicy | default "IfNotPresent" }}
           command: [/bin/sh, -c]
           args:
           - |
