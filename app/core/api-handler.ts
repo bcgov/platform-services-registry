@@ -5,16 +5,14 @@ import { NextRequest, NextResponse } from 'next/server';
 import { Session, PermissionsKey } from 'next-auth';
 import { getServerSession } from 'next-auth/next';
 import { z, TypeOf, ZodType } from 'zod';
-import { AUTH_SERVER_URL, AUTH_RELM, IS_LOCAL, IS_TEST } from '@/config';
+import { AUTH_SERVER_URL, AUTH_RELM } from '@/config';
 import { GlobalRole } from '@/constants';
 import { authOptions, generateSession } from '@/core/auth-options';
 import { findUser } from '@/services/keycloak/app-realm';
 import { checkArrayStringCondition, parseQueryString } from '@/utils/js';
-import { verifyKeycloakJwtTokenSafe, parseKeycloakJwtTokenSafe } from '@/utils/node';
+import { verifyKeycloakJwtTokenSafe } from '@/utils/node';
 import { logger } from './logging';
 import { BadRequestResponse, UnauthorizedResponse, InternalServerErrorResponse } from './responses';
-
-const verifyKeycloakJwtToken = IS_LOCAL || IS_TEST ? parseKeycloakJwtTokenSafe : verifyKeycloakJwtTokenSafe;
 
 interface HandlerProps<TPathParams, TQueryParams, TBody> {
   roles?: string[];
@@ -77,7 +75,7 @@ function createApiHandler<
 
             const { authUrl = AUTH_SERVER_URL, realm = AUTH_RELM, clientId, requiredClaims } = keycloakOauth2;
 
-            jwtData = await verifyKeycloakJwtToken({
+            jwtData = await verifyKeycloakJwtTokenSafe({
               jwtToken: bearerToken,
               authUrl,
               realm,
@@ -94,7 +92,7 @@ function createApiHandler<
               return UnauthorizedResponse('not allowed to perform the task');
             }
 
-            jwtData = await verifyKeycloakJwtToken({
+            jwtData = await verifyKeycloakJwtTokenSafe({
               jwtToken: bearerToken,
               authUrl: AUTH_SERVER_URL,
               realm: AUTH_RELM,

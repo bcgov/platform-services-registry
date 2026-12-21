@@ -135,32 +135,7 @@ export async function verifyKeycloakJwtTokenSafe({
     const result = await verifyJwtToken({ jwtToken, issuer, jwksUri, audience, authorizedPresenter, requiredClaims });
     return result;
   } catch (error) {
-    logger.error('verifyKeycloakJwtTokenSafe:', { error, token: jwtToken });
-    return null;
-  }
-}
-
-export async function parseKeycloakJwtTokenSafe({
-  authUrl,
-  realm,
-  jwtToken,
-  audience,
-  authorizedPresenter,
-  requiredClaims,
-}: Omit<VerifyJwtTokenArgs, 'jwksUri' | 'issuer'> & { authUrl: string; realm: string }) {
-  if (!jwtToken) {
-    throw Error('invalid jwt token');
-  }
-  try {
-    if (jwtToken.startsWith(authHeaderPrefix)) jwtToken = jwtToken.slice(authHeaderPrefix.length).trim();
-
-    const decodedToken = jws.decode(jwtToken);
-
-    if (decodedToken === null) return null;
-
-    return decodedToken.payload;
-  } catch (error) {
-    logger.error('parseKeycloakJwtTokenSafe:', error);
+    logger.error('verifyKeycloakJwtTokenSafe:', { error });
     return null;
   }
 }
