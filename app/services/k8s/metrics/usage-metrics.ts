@@ -8,47 +8,40 @@ import { getK8sClients, queryPrometheus } from './core';
 
 const isLocal = !(IS_PROD || IS_TEST);
 
-export const SUSTAINED_USAGE_WINDOW_SECONDS = 14 * 86400;
-
-function parseNonNegativeMetricValue(rawValue?: string): number {
-  if (!rawValue) return 0;
-  const parsed = Number(rawValue);
-  return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
-}
-
-export async function getLastTwoWeeksAvgUsage(cluster: Cluster, namespace: string, podName: string) {
+async function getLastTwoWeeksAvgUsage(cluster: Cluster, namespace: string, podName: string) {
   const queryFilter = `namespace="${namespace}", pod="${podName}"`;
-  // Average CPU usage across the full 14-day window so short-lived pods are normalized over 2 weeks
-  const cpuUsageQuery = `sum by (container) (increase(container_cpu_usage_seconds_total{${queryFilter}}[2w])) / ${SUSTAINED_USAGE_WINDOW_SECONDS}`;
-  // Scale 2-week average memory usage by the pod's age relative to the full 14-day window (clamped to [0, 1])
-  const memoryUsageQuery = `avg by (container) (avg_over_time(container_memory_usage_bytes{${queryFilter}}[2w])) * on() group_left clamp_min(clamp_max((time() - max(kube_pod_created{${queryFilter}})) / ${SUSTAINED_USAGE_WINDOW_SECONDS}, 1), 0)`;
+  const cpuUsageQuery = `avg by (container) (rate(container_cpu_usage_seconds_total{${queryFilter}}[2w]))`;
+  const memoryUsageQuery = `avg by (container) (avg_over_time(container_memory_usage_bytes{${queryFilter}}[2w]))`;
 
   const [usageCPU, usageMemory] = await Promise.all(
     [cpuUsageQuery, memoryUsageQuery].map((query) => queryPrometheus(query, cluster)),
   );
 
-  // Combine containers reported by either metric and default missing values to zero
-  const cpuUsageByContainer = new Map(usageCPU.map((item) => [item.metric.container, item]));
-  const memoryUsageByContainer = new Map(usageMemory.map((item) => [item.metric.container, item]));
-  const containerNames = new Set<string>([
-    ...usageCPU.map((item) => item.metric.container).filter(Boolean),
-    ...usageMemory.map((item) => item.metric.container).filter(Boolean),
-  ]);
+  // Handle missing data and fallback to zeros
+  const usageData = usageCPU.map((cpuItem) => {
+    const containerName = cpuItem.metric.container;
+    const cpuUsage = cpuItem.value ? parseFloat(cpuItem.value[1]) : 0;
 
-  return Array.from(containerNames, (containerName) => ({
-    containerName,
-    usage: {
-      cpu: parseNonNegativeMetricValue(cpuUsageByContainer.get(containerName)?.value?.[1]),
-      memory: parseNonNegativeMetricValue(memoryUsageByContainer.get(containerName)?.value?.[1]),
-    },
-  }));
+    // Match memory usage for the same container
+    const memoryUsageItem = usageMemory.find((memItem) => memItem.metric.container === containerName);
+    const memoryUsage = memoryUsageItem?.value ? parseFloat(memoryUsageItem.value[1]) : 0;
+
+    return {
+      containerName,
+      usage: {
+        cpu: cpuUsage,
+        memory: memoryUsage,
+      },
+    };
+  });
+
+  return usageData;
 }
 
-export async function getPvcUsage(cluster: Cluster, namespace: string, name: string) {
+async function getPvcUsage(cluster: Cluster, namespace: string, name: string) {
   const queryFilter = `persistentvolumeclaim="${name}", namespace="${namespace}"`;
   const [usageQuery, capacityQuery, freeInodesQuery] = [
-    // Count intervals without samples as zero so a newly mounted claim cannot look full for two weeks.
-    `avg_over_time((avg(avg_over_time(kubelet_volume_stats_used_bytes{${queryFilter}}[15m])) or vector(0))[2w:15m])`,
+    `kubelet_volume_stats_used_bytes{${queryFilter}}`,
     `kubelet_volume_stats_capacity_bytes{${queryFilter}}`,
     `kubelet_volume_stats_inodes_free{${queryFilter}}`,
   ];
@@ -66,9 +59,9 @@ export async function getPvcUsage(cluster: Cluster, namespace: string, name: str
   const [, requestsStr] = capacityResult[0].value;
   const [, freeInodesStr] = freeInodesResult[0].value;
 
-  const usage = parseNonNegativeMetricValue(usageStr);
-  const requests = parseNonNegativeMetricValue(requestsStr);
-  const freeInodes = Math.trunc(parseNonNegativeMetricValue(freeInodesStr));
+  const usage = parseFloat(usageStr);
+  const requests = parseFloat(requestsStr);
+  const freeInodes = parseInt(freeInodesStr, 10);
 
   return { usage, requests, freeInodes };
 }
