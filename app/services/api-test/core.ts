@@ -2,6 +2,7 @@ import { MockedFunction } from 'jest-mock';
 import { NextRequest } from 'next/server';
 import { getServerSession } from 'next-auth/next';
 import { BASE_URL } from '@/config';
+import { TEAM_SA_PREFIX, USER_SA_PREFIX } from '@/constants';
 import { generateTestSession, findMockUserbyRole, findMockUserByIdirGuid, upsertMockUser } from '@/helpers/mock-users';
 import { SERVICE_ACCOUNT_DATA } from '@/jest.mock';
 import { stringifyQuery } from '@/utils/js';
@@ -160,12 +161,14 @@ export async function mockUserServiceAccountByIdirGuid(idirGuid?: string) {
   const kcUserId = `kc-${mockUser.idirGuid}`;
 
   SERVICE_ACCOUNT_DATA.jwtData = {
+    azp: `${USER_SA_PREFIX}${mockUser.id || mockUser.idirGuid}`,
     service_account_type: 'user',
     'kc-userid': kcUserId,
   };
 
   SERVICE_ACCOUNT_DATA.user = {
     email: mockUser.email,
+    enabled: true,
     authRoleNames: mockUser.roles.concat(),
     attributes: { idir_guid: mockUser.idirGuid },
   };
@@ -185,12 +188,14 @@ export async function mockUserServiceAccountByRole(role?: string) {
   const kcUserId = `kc-${mockUser.idirGuid}`;
 
   SERVICE_ACCOUNT_DATA.jwtData = {
+    azp: `${USER_SA_PREFIX}${mockUser.id || mockUser.idirGuid}`,
     service_account_type: 'user',
     'kc-userid': kcUserId,
   };
 
   SERVICE_ACCOUNT_DATA.user = {
     email: mockUser.email,
+    enabled: true,
     authRoleNames: mockUser.roles.concat(),
     attributes: { idir_guid: mockUser.idirGuid },
   };
@@ -200,6 +205,7 @@ export async function mockTeamServiceAccount(roles: string[]) {
   mockedGetServerSession.mockResolvedValue(null);
 
   SERVICE_ACCOUNT_DATA.jwtData = {
+    azp: `${TEAM_SA_PREFIX}test-team`,
     service_account_type: 'team',
     roles: roles.join(','),
   };

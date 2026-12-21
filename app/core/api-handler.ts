@@ -6,8 +6,9 @@ import { Session, PermissionsKey } from 'next-auth';
 import { getServerSession } from 'next-auth/next';
 import { z, TypeOf, ZodType } from 'zod';
 import { AUTH_SERVER_URL, AUTH_RELM } from '@/config';
-import { GlobalRole } from '@/constants';
+import { GlobalRole, TEAM_SA_PREFIX, USER_SA_PREFIX } from '@/constants';
 import { authOptions, generateSession } from '@/core/auth-options';
+import prisma from '@/core/prisma';
 import { findUser } from '@/services/keycloak/app-realm';
 import { checkArrayStringCondition, parseQueryString } from '@/utils/js';
 import { verifyKeycloakJwtTokenSafe } from '@/utils/node';
@@ -66,6 +67,10 @@ function createApiHandler<
         let session = await getServerSession(authOptions);
         let jwtData!: any;
 
+        if (session?.requiresRelogin) {
+          return UnauthorizedResponse('session requires relogin');
+        }
+
         if (!session) {
           if (keycloakOauth2) {
             const bearerToken = req.headers.get('authorization');
@@ -106,22 +111,44 @@ function createApiHandler<
             const saType = jwtData.service_account_type;
 
             if (saType === 'user') {
+              if (typeof jwtData.azp !== 'string' || !jwtData.azp.startsWith(USER_SA_PREFIX)) {
+                return UnauthorizedResponse('invalid service account client');
+              }
+
               const kcUserId = jwtData['kc-userid'];
               if (!kcUserId) return UnauthorizedResponse("token missing required 'kc-userid' claim");
 
               const kcUser = await findUser(kcUserId);
 
-              if (!kcUser) return BadRequestResponse('keycloak user not found');
+              if (!kcUser || kcUser.enabled !== true) {
+                return UnauthorizedResponse('keycloak user not found or disabled');
+              }
+
+              const rawGuid = kcUser.attributes?.idir_guid;
+              const normalizedGuid = Array.isArray(rawGuid) ? rawGuid[0] : rawGuid;
+              const idirGuid =
+                typeof normalizedGuid === 'string' && normalizedGuid.length > 0 ? normalizedGuid : undefined;
+
+              if (idirGuid) {
+                const dbUser = await prisma.user.findUnique({
+                  where: { idirGuid },
+                  select: { archived: true },
+                });
+
+                if (dbUser?.archived) {
+                  return UnauthorizedResponse('user account is archived');
+                }
+              }
 
               session = await generateSession({
                 session: {} as Session,
                 token: {
-                  idirGuid: kcUser.attributes?.idir_guid,
+                  idirGuid,
                   email: kcUser.email,
                 },
                 userSession: {
                   roles: kcUser.authRoleNames.concat(GlobalRole.ServiceAccount),
-                  idirGuid: kcUser.attributes?.idir_guid,
+                  idirGuid: idirGuid ?? '',
                   teams: [],
                   sub: kcUserId,
                   accessToken: '',
@@ -130,7 +157,11 @@ function createApiHandler<
                 },
               });
             } else if (saType === 'team') {
-              const rolesStr = jwtData.roles;
+              if (typeof jwtData.azp !== 'string' || !jwtData.azp.startsWith(TEAM_SA_PREFIX)) {
+                return UnauthorizedResponse('invalid service account client');
+              }
+
+              const rolesStr = typeof jwtData.roles === 'string' ? jwtData.roles : '';
               const rolesArr: string[] = _uniq(_compact(rolesStr.split(',').map(_trim)));
 
               session = await generateSession({

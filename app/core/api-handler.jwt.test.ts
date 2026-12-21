@@ -3,6 +3,7 @@ import { expect } from '@jest/globals';
 import jwt from 'jsonwebtoken';
 import { NextRequest } from 'next/server';
 import { getServerSession } from 'next-auth/next';
+import { TEAM_SA_PREFIX } from '@/constants';
 import { OkResponse } from '@/core/responses';
 import * as nodeUtils from '@/utils/node';
 
@@ -85,6 +86,7 @@ describe('createApiHandler JWT verification', () => {
       }
 
       const verifySpy = jest.fn<ReturnType<VerifyFn>, Parameters<VerifyFn>>(async () => ({
+        azp: `${TEAM_SA_PREFIX}test`,
         service_account_type: 'team',
         roles: 'admin',
       }));
@@ -244,12 +246,16 @@ describe('createApiHandler JWT verification', () => {
         OkResponse({ roles: session.roles }),
       );
 
-      const validToken = jwt.sign({ service_account_type: 'team', roles: 'private-admin' }, trustedKey.privatePem, {
-        algorithm: 'RS256',
-        keyid: trustedKey.kid,
-        issuer,
-        expiresIn: '5m',
-      });
+      const validToken = jwt.sign(
+        { azp: `${TEAM_SA_PREFIX}test`, service_account_type: 'team', roles: 'private-admin' },
+        trustedKey.privatePem,
+        {
+          algorithm: 'RS256',
+          keyid: trustedKey.kid,
+          issuer,
+          expiresIn: '5m',
+        },
+      );
 
       const res = await handler(
         new NextRequest('http://localhost/api/sa', {

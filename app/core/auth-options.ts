@@ -152,6 +152,7 @@ export async function generateSession({
   };
 
   session.tasks = [];
+  session.requiresRelogin = false;
 
   if (token?.idirGuid) {
     const [user, userSession] = await Promise.all([
@@ -164,30 +165,43 @@ export async function generateSession({
           where: { idirGuid: token.idirGuid },
         }),
     ]);
-    if (userSession) {
-      session.user.idirGuid = userSession.idirGuid;
-      session.idToken = userSession.idToken;
-      session.kcUserId = userSession.sub;
-      // Copy to avoid mutating the caller's array when roles are appended below.
-      session.roles = [...userSession.roles];
-      session.teams = userSession.teams;
-      session.requiresRelogin = !userSession.accessToken;
-      session.nextTokenRefreshTime = userSession.nextTokenRefreshTime;
-    } else {
+
+    const isInvalidDbSession = !userSessionOverride && (!userSession || !userSession.accessToken);
+
+    if (isInvalidDbSession) {
+      session.idToken = '';
+      session.kcUserId = '';
+      session.roles = [];
+      session.teams = [];
+      session.userId = null;
+      session.userEmail = null;
       session.requiresRelogin = true;
-    }
+    } else {
+      if (userSession) {
+        session.user.idirGuid = userSession.idirGuid;
+        session.idToken = userSession.idToken;
+        session.kcUserId = userSession.sub;
+        // Copy to avoid mutating the caller's array when roles are appended below.
+        session.roles = [...userSession.roles];
+        session.teams = userSession.teams;
+        session.requiresRelogin = false;
+        session.nextTokenRefreshTime = userSession.nextTokenRefreshTime;
+      }
 
-    if (user) {
-      session.user.id = user.id;
-      session.user.email = user.email;
-      session.user.image = user.image;
-      session.user.idirGuid = user.idirGuid;
-      session.userId = user.id;
-      session.userEmail = user.email;
-      session.roles.push(GlobalRole.User);
-    }
+      if (user) {
+        session.user.id = user.id;
+        session.user.email = user.email;
+        session.user.image = user.image;
+        session.user.idirGuid = user.idirGuid;
+        session.userId = user.id;
+        session.userEmail = user.email;
+        session.roles.push(GlobalRole.User);
+      }
 
-    session.user.name = token.name ?? '';
+      session.user.name = token.name ?? '';
+    }
+  } else if (!userSessionOverride && token) {
+    session.requiresRelogin = true;
   }
 
   session.roles = [..._uniq(session.roles)];
@@ -449,18 +463,18 @@ export const authOptions: AuthOptions = {
         return token;
       }
 
-      if (!token.email) {
+      if (!token.idirGuid) {
         return token;
       }
 
-      const userSessToRefresh = await getUserSessionToRefresh(token.email);
+      const userSessToRefresh = await getUserSessionToRefresh(token.idirGuid);
       if (userSessToRefresh) {
-        const newTokens = await getNewTokens(userSessToRefresh.refreshToken);
+        const newTokens = userSessToRefresh.refreshToken ? await getNewTokens(userSessToRefresh.refreshToken) : null;
         if (newTokens) {
           const refreshedSession = await updateUserSession(newTokens);
           if (refreshedSession.idirGuid) token.idirGuid = refreshedSession.idirGuid;
         } else {
-          await endUserSession(token.email);
+          await endUserSession(token.idirGuid);
         }
       }
 
@@ -483,6 +497,8 @@ export const authOptions: AuthOptions = {
     },
     async signOut({ session, token }: { session: Session; token: JWT }) {
       if (!token?.idirGuid) return;
+
+      await endUserSession(token.idirGuid);
 
       const loggedInUser = await prisma.user.findUnique({
         where: { idirGuid: token.idirGuid },
