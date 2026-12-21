@@ -19,7 +19,7 @@
       
       
       <link rel="icon" href="../../_assets/logo.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.7">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
     
     
       
@@ -27,10 +27,10 @@
       
     
     
-      <link rel="stylesheet" href="../../assets/stylesheets/main.ec1eaa64.min.css">
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
       
         
-        <link rel="stylesheet" href="../../assets/stylesheets/palette.ab4e12ef.min.css">
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
       
       
 
@@ -3081,8 +3081,9 @@
 <p><code>billingAccountLinks</code> is the preferred join source for all providers when present:</p>
 <div class="language-json highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-0-1">1</a></span></pre></div></td><td class="code"><div><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1"></a><span class="p">[{</span><span class="w"> </span><span class="nt">"provider"</span><span class="p">:</span><span class="w"> </span><span class="s2">"AZURE"</span><span class="p">,</span><span class="w"> </span><span class="nt">"accountIdentifier"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;subscription-id&gt;"</span><span class="p">,</span><span class="w"> </span><span class="nt">"environment"</span><span class="p">:</span><span class="w"> </span><span class="s2">"production"</span><span class="w"> </span><span class="p">}]</span>
 </span></code></pre></div></td></tr></table></div>
-<p>Ingestion falls back to LZA <code>awsAccounts</code> or Azure <code>azureSubscriptions</code> when <code>billingAccountLinks</code> is empty.</p>
-<p>Billing lines that cannot be matched go to <code>UnmatchedBillingLine</code> and are excluded from per-product figures. Same-provider account collisions stay unmatched. Accounts known only on another provider are skipped so an AWS ingest does not queue LZA IDs; those dollars attach on the LZA ingest.</p>
+<p>Ingestion joins on the union of <code>billingAccountLinks</code> and the provisioned LZA <code>awsAccounts</code> / Azure <code>azureSubscriptions</code> (de-duplicated). Native accounts always count, so an account provisioned after an admin resolves an unmatched line still matches.</p>
+<p>Billing lines that cannot be matched go to <code>UnmatchedBillingLine</code> and are excluded from per-product figures. Same-provider account collisions stay unmatched. Accounts linked on the <em>other</em> ingested provider (AWS_LZA vs Azure) are skipped because they attach on that provider's ingest. Links on classic AWS products do not count as known, so their lines reach the unmatched queue instead of disappearing.</p>
+<p>Resolving an unmatched line attaches <strong>every</strong> unresolved line for that provider/account (all service lines and months), refreshes each month's rollup, and re-evaluates flags. Only the current and last complete months are re-ingested on schedule, so older months would otherwise stay short.</p>
 <h2 id="deleted-archived-products">Deleted / archived products<a class="headerlink" href="#deleted-archived-products" title="Permanent link">&para;</a></h2>
 <p>Archiving a product (<code>ProjectStatus.INACTIVE</code>) must <strong>not</strong> erase finance or forecast history.</p>
 <table>
@@ -3138,11 +3139,14 @@
 </table>
 <p>Months before that start are out of scope (<code>—</code>, not incomplete). After a successful provider-month ingest, products that existed in that month get a rollup, including <strong>$0</strong> when they had no billing lines. Estate FYTD coverage only expects closed months where at least one in-scope product existed. FYTD actuals, forecast, snapshot chips, and rankings include every rollup we have through today (current month is month-to-date). The current calendar month is shown as partial until it closes. Scheduled backfill stays at <code>IngestionRun</code> grain, always refreshes the current and last complete months, and still re-runs failed estate months.</p>
 <p>Concurrent ingest of the same provider/month is blocked by <code>IngestionLock</code> (required unique <code>key</code>). A second persist returns <strong>409</strong> (not 500); Airflow retries that POST until the lock is free. Push that model before running ingest; drop any leftover <code>IngestionRun.ingestLockKey</code> unique index from the earlier optional-field lock.</p>
+<p><strong>Replacing a month.</strong> A persist writes the new generation inactive, then supersedes the old generation and activates the new one. If the run fails afterwards, its rows are deleted, the old generation is reactivated, unmatched rows are restored to their pre-run state, rollups the run introduced are removed (a failed first load reads as missing, not CA$0), the rest are recomputed, and flags are re-evaluated. A run left <code>RUNNING</code> by a killed pod is reverted by the next persist for that provider/month.</p>
+<p><strong>Empty replacements.</strong> An empty line set (after zero amounts are dropped) never silently wipes a month. Airflow fails the fetch when Cost Explorer / Cost Management return no rows for a <strong>closed</strong> month (an empty open month is normal early on), and the registry returns <strong>422</strong> for an empty persist when active lines already exist. Override both with DAG run conf <code>{"allow_empty_replace": true}</code> (sends <code>allowEmptyReplace: true</code>).</p>
+<p><strong>Anomaly flags.</strong> <code>NEW_SERVICE_LINE</code> only fires once a product has earlier billed history, so the first ingested month (and each product's first billed month) does not flag every service line.</p>
 <h2 id="fx-usd-cad">FX (USD → CAD)<a class="headerlink" href="#fx-usd-cad" title="Permanent link">&para;</a></h2>
 <p>AWS Cost Explorer amounts are typically USD. At ingest time for a billing month (invoice / month-end), the registry:</p>
 <ol>
 <li>Loads or creates a <code>MonthlyFxRate</code> row for <code>USD_CAD</code> × year × month</li>
-<li>Fetches Bank of Canada Valet <code>FXUSDCAD</code> for that calendar month and stores the <strong>last</strong> observation (closest business day to month-end)</li>
+<li>Fetches Bank of Canada Valet <code>FXUSDCAD</code> for that calendar month and stores the <strong>last</strong> observation (closest business day to month-end). A rate stored while the month was still open is refreshed once after the month closes, then reused</li>
 <li>Converts line amounts with that historical rate and records <code>fxRate</code> / <code>fxRateDate</code> on each spend row</li>
 </ol>
 <p>If Valet is unreachable, ingest may fall back to <code>FINANCE_USD_CAD_RATE</code> and still persist that value as the month’s rate (source marked accordingly). Prefer fixing network access over relying on the env default.</p>
@@ -3184,7 +3188,7 @@
 </tr>
 </tbody>
 </table>
-<p>Local Airflow is <code>make local-airflow</code> (port 8082, user <code>admin</code> / <code>admin</code>). That target sources <code>app/.env.local</code> and force-recreates the container. Compose points <strong>both</strong> <code>_dev</code> and <code>_test</code> at the local registry and sandbox Keycloak via <code>DEV_*</code> / <code>TEST_*</code> overrides (<code>*_REGISTRY_BASE_URL</code>, <code>*_KEYCLOAK_AUTH_URL</code>, <code>*_KEYCLOAK_REALM</code>, <code>*_FINANCE_SA_ID</code> / <code>_SECRET</code>); in the cluster those are unset and the Silver defaults apply. The snapshot button queues <code>_dev</code> unless <code>.env.local</code> sets <code>AIRFLOW_FINANCE_DAG_ID=public_cloud_finance_ingest_test</code>, which needs <code>AWS_PROFILE</code> and <code>FINANCE_AZURE_COST_SCOPE</code> (<code>aws sso login</code> / <code>az login</code> as needed). Drop any leftover <code>AIRFLOW_FINANCE_DAG_ID=public_cloud_finance_ingest_local</code>.</p>
+<p>Local Airflow is <code>make local-airflow</code> (port 8082, user <code>admin</code> / <code>admin</code>). That target sources <code>app/.env.local</code> and force-recreates the container. Compose points <strong>both</strong> <code>_dev</code> and <code>_test</code> at the local registry and sandbox Keycloak via <code>DEV_*</code> / <code>TEST_*</code> overrides (<code>*_REGISTRY_BASE_URL</code>, <code>*_KEYCLOAK_AUTH_URL</code>, <code>*_KEYCLOAK_REALM</code>, <code>*_FINANCE_SA_ID</code> / <code>_SECRET</code>); in the cluster those are unset and the Silver defaults apply. The snapshot button queues <code>_dev</code> unless <code>.env.local</code> sets <code>AIRFLOW_FINANCE_DAG_ID=public_cloud_finance_ingest_test</code>, which needs <code>AWS_PROFILE</code> and <code>FINANCE_AZURE_COST_SCOPE</code> (<code>aws sso login</code> / <code>az login</code> as needed). Compose sets <code>FINANCE_ALLOW_DEFAULT_CREDENTIALS=1</code> so the local <code>_test</code> DAG can use those instead of <code>TEST_FINANCE_*</code> keys. Drop any leftover <code>AIRFLOW_FINANCE_DAG_ID=public_cloud_finance_ingest_local</code>.</p>
 <p>Local product seed is two modes. <code>pnpm seed-all-local</code> creates ~110 invented products for UI and forecast testing (their invented billing links will receive generated amounts). <code>pnpm seed-forge-finance-local</code> seeds the Forge AWS / Azure test plates from <code>FINANCE_LIVE_TEST_LICENCE_PLATES</code> and <code>FINANCE_LIVE_TEST_ACCOUNT_IDS</code> in <code>.env.local</code>. Pass <code>--reset</code> on the Forge seed to drop the invented demo products first.</p>
 <h2 id="provider-credentials">Provider credentials<a class="headerlink" href="#provider-credentials" title="Permanent link">&para;</a></h2>
 <p>The <strong>registry app does not fetch Azure or AWS billing</strong>. Airflow task pods call Cost Explorer and Cost Management, then POST source-currency lines. The app converts USD→CAD, matches products, and writes spend / rollups / flags.</p>
@@ -3211,10 +3215,12 @@
 </span></code></pre></div></td></tr></table></div>
 <ul>
 <li><strong>Airflow</strong> holds AWS/Azure billing credentials. KubernetesExecutor task pods inherit <code>airflow-variables</code>.</li>
-<li><strong>Registry app</strong> holds session secrets and Airflow API creds (to queue the DAG). It must <strong>not</strong> have <code>AWS_ACCESS_KEY_ID</code>, Azure SP, or <code>FINANCE_AZURE_COST_SCOPE</code>.</li>
+<li><strong>Test and prod share one tools Airflow and one <code>airflow-variables</code> secret</strong>, so billing credentials are prefixed per environment (<code>TEST_</code> = Forge, <code>PROD_</code> = live landing zone). Each DAG passes <code>billing_env</code> and reads only its own prefix.</li>
+<li><strong>Registry app</strong> holds session secrets and Airflow API creds (to queue the DAG). It must <strong>not</strong> have any AWS / Azure billing keys or cost scope.</li>
 <li>Never commit secrets, account IDs, or service-principal passwords to git.</li>
 </ul>
 <h3 id="credential-resolution">Credential resolution<a class="headerlink" href="#credential-resolution" title="Permanent link">&para;</a></h3>
+<p><code>helm/tools/dags/_finance_credentials.py</code> builds credentials from <code>{ENV}_FINANCE_*</code> where <code>ENV</code> is the DAG's <code>billing_env</code> (<code>TEST</code> or <code>PROD</code>).</p>
 <table>
 <thead>
 <tr>
@@ -3225,14 +3231,15 @@
 <tbody>
 <tr>
 <td>AWS_LZA</td>
-<td>Default AWS credential chain (<code>AWS_ACCESS_KEY_ID</code> + <code>AWS_SECRET_ACCESS_KEY</code>)</td>
+<td><code>boto3.client("ce", aws_access_key_id=…, aws_secret_access_key=…)</code> from <code>{ENV}_FINANCE_AWS_*</code></td>
 </tr>
 <tr>
 <td>Azure</td>
-<td><code>ClientSecretCredential</code> via <code>AZURE_CLIENT_ID</code> / <code>AZURE_TENANT_ID</code> / <code>AZURE_CLIENT_SECRET</code></td>
+<td><code>ClientSecretCredential</code> from <code>{ENV}_FINANCE_AZURE_TENANT_ID</code> / <code>_CLIENT_ID</code> / <code>_CLIENT_SECRET</code>, scope <code>_COST_SCOPE</code></td>
 </tr>
 </tbody>
 </table>
+<p><strong>No fallback.</strong> If a prefixed key is missing that provider's fetch fails; it never falls back to unprefixed <code>AWS_*</code> / <code>AZURE_*</code> / <code>FINANCE_AZURE_COST_SCOPE</code>, so a prod run cannot read Forge billing (or the reverse). Only local compose sets <code>FINANCE_ALLOW_DEFAULT_CREDENTIALS=1</code>, which allows the default AWS chain (<code>AWS_PROFILE</code>) and the unprefixed Azure token / scope <strong>when no prefixed keys are set</strong>. Never set it in the tools cluster.</p>
 <p>Subscription / account IDs for joins come from product metadata (<code>azureSubscriptions</code>, <code>awsAccounts</code>, <code>billingAccountLinks</code>).</p>
 <h3 id="aws-lza-cost-explorer">AWS LZA (Cost Explorer)<a class="headerlink" href="#aws-lza-cost-explorer" title="Permanent link">&para;</a></h3>
 <table>
@@ -3257,25 +3264,26 @@
 <table>
 <thead>
 <tr>
-<th>Env var</th>
+<th>Env var (<code>ENV</code> = <code>TEST</code> or <code>PROD</code>)</th>
 <th>Purpose</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td><code>AWS_ACCESS_KEY_ID</code></td>
-<td>LZA billing-read access key</td>
+<td><code>{ENV}_FINANCE_AWS_ACCESS_KEY_ID</code></td>
+<td>Billing-read access key for that landing zone (Forge for test, live for prod)</td>
 </tr>
 <tr>
-<td><code>AWS_SECRET_ACCESS_KEY</code></td>
+<td><code>{ENV}_FINANCE_AWS_SECRET_ACCESS_KEY</code></td>
 <td>Matching secret</td>
 </tr>
 <tr>
-<td><code>FINANCE_AWS_REGION</code></td>
-<td>Cost Explorer endpoint only (<code>us-east-1</code>). Do not use <code>AWS_REGION</code> for this client</td>
+<td><code>{ENV}_FINANCE_AWS_REGION</code></td>
+<td>Optional; Cost Explorer endpoint, defaults to <code>us-east-1</code></td>
 </tr>
 </tbody>
 </table>
+<p>The principal must see Cost Explorer for the whole landing zone (the LZA management / payer account, or delegated billing access). A member-account principal only sees that one account.</p>
 <p>Cost Explorer ingest is one monthly <code>GetCostAndUsage</code> (account × service), paginated. Linked-account allowlists are chunked so a filter cannot overflow the CE dimension limit.</p>
 <h3 id="azure-cost-management">Azure (Cost Management)<a class="headerlink" href="#azure-cost-management" title="Permanent link">&para;</a></h3>
 <table>
@@ -3300,31 +3308,31 @@
 <table>
 <thead>
 <tr>
-<th>Env var</th>
+<th>Env var (<code>ENV</code> = <code>TEST</code> or <code>PROD</code>)</th>
 <th>Purpose</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td><code>AZURE_TENANT_ID</code></td>
+<td><code>{ENV}_FINANCE_AZURE_TENANT_ID</code></td>
 <td>Entra tenant</td>
 </tr>
 <tr>
-<td><code>AZURE_CLIENT_ID</code></td>
+<td><code>{ENV}_FINANCE_AZURE_CLIENT_ID</code></td>
 <td>App registration (application) ID</td>
 </tr>
 <tr>
-<td><code>AZURE_CLIENT_SECRET</code></td>
+<td><code>{ENV}_FINANCE_AZURE_CLIENT_SECRET</code></td>
 <td>Client secret</td>
 </tr>
 <tr>
-<td><code>FINANCE_AZURE_COST_SCOPE</code></td>
+<td><code>{ENV}_FINANCE_AZURE_COST_SCOPE</code></td>
 <td>ARM scope for <strong>one</strong> estate Query, e.g. <code>/providers/Microsoft.Management/managementGroups/{id}</code> or <code>/providers/Microsoft.Billing/billingAccounts/{id}</code></td>
 </tr>
 </tbody>
 </table>
 <p>Subscription IDs come from product metadata, not from secrets.</p>
-<p><strong>Rate limits.</strong> Estate ingest <strong>requires</strong> <code>FINANCE_AZURE_COST_SCOPE</code>. If that scope is unset or returns 400/401/403/404, ingest fails instead of walking every subscription. Queries send <code>ClientType: bcgov-platform-services-registry</code>, retry 429/5xx, and honor <code>Retry-After</code>. The DAG <code>execution_timeout</code> is 20 minutes. Admins queue the same DAG from the finance snapshot (<strong>Ingest missing months</strong>).</p>
+<p><strong>Rate limits.</strong> Estate ingest <strong>requires</strong> <code>{ENV}_FINANCE_AZURE_COST_SCOPE</code>. If that scope is unset or returns 400/401/403/404, ingest fails instead of walking every subscription. Queries send <code>ClientType: bcgov-platform-services-registry</code>, retry 429/5xx, and honor <code>Retry-After</code>. The <code>_test</code> / <code>_prod</code> task <code>execution_timeout</code> is 60 minutes (<code>_dev</code> 20) with a run time budget two minutes shorter: Cost Explorer / Cost Management requests, their retries and pagination, each save's timeout, and 409 retries all stay inside it, and provider-months that do not fit are recorded as skipped (the task fails with a summary and the next run picks them up). DAG run conf <code>allow_empty_replace</code> must be the JSON boolean <code>true</code>. Admins queue the same DAG from the finance snapshot (<strong>Ingest missing months</strong>).</p>
 <h3 id="airflow-registry-auth">Airflow → registry auth<a class="headerlink" href="#airflow-registry-auth" title="Permanent link">&para;</a></h3>
 <p>Airflow authenticates to <code>POST /ingest/lines</code> with a <strong>Keycloak team service account</strong> (<code>client_credentials</code>).</p>
 <p>The Keycloak client must be configured as:</p>
@@ -3398,9 +3406,10 @@
 </ul>
 <p><strong>Test and prod (real billing)</strong></p>
 <ol>
-<li>Create an AWS LZA billing-read principal and an Azure Cost Management Reader SP.</li>
-<li>Add to <code>airflow-variables</code>: <code>AWS_ACCESS_KEY_ID</code>, <code>AWS_SECRET_ACCESS_KEY</code>, <code>FINANCE_AWS_REGION=us-east-1</code>, <code>AZURE_TENANT_ID</code>, <code>AZURE_CLIENT_ID</code>, <code>AZURE_CLIENT_SECRET</code>, <code>FINANCE_AZURE_COST_SCOPE</code>.</li>
-<li>Unpause <code>_test</code> / <code>_prod</code> only after the Azure scope is set.</li>
+<li>Create an AWS LZA billing-read principal and an Azure Cost Management Reader SP <strong>per landing zone</strong> (Forge for test, live for prod).</li>
+<li>Add to <code>airflow-variables</code>, with <code>ENV</code> = <code>TEST</code> or <code>PROD</code>: <code>{ENV}_FINANCE_AWS_ACCESS_KEY_ID</code>, <code>{ENV}_FINANCE_AWS_SECRET_ACCESS_KEY</code>, <code>{ENV}_FINANCE_AZURE_TENANT_ID</code>, <code>{ENV}_FINANCE_AZURE_CLIENT_ID</code>, <code>{ENV}_FINANCE_AZURE_CLIENT_SECRET</code>, <code>{ENV}_FINANCE_AZURE_COST_SCOPE</code> (optional <code>{ENV}_FINANCE_AWS_REGION</code>).</li>
+<li>Do <strong>not</strong> set <code>FINANCE_ALLOW_DEFAULT_CREDENTIALS</code> in the cluster. Remove any unprefixed <code>AWS_ACCESS_KEY_ID</code> / <code>AZURE_*</code> / <code>FINANCE_AZURE_COST_SCOPE</code> that were added for finance.</li>
+<li>Unpause <code>_test</code> / <code>_prod</code> only after that environment's keys and Azure scope are set.</li>
 </ol>
 <p><strong>Local</strong></p>
 <ul>
@@ -3411,8 +3420,8 @@
 <h3 id="rollout-checklist">Rollout checklist<a class="headerlink" href="#rollout-checklist" title="Permanent link">&para;</a></h3>
 <ol>
 <li>Dev: team SA + <code>DEV_FINANCE_SA_*</code> + app <code>AIRFLOW_API_*</code>; unpause <code>_dev</code> (generated rows, no cloud keys).</li>
-<li>Test: team SA + <code>TEST_FINANCE_SA_*</code> + AWS/Azure keys + <code>FINANCE_AZURE_COST_SCOPE</code>; unpause <code>_test</code>.</li>
-<li>Prod: same as test with <code>PROD_*</code>. The finance UI stays off in prod.</li>
+<li>Test: team SA + <code>TEST_FINANCE_SA_*</code> + Forge <code>TEST_FINANCE_AWS_*</code> / <code>TEST_FINANCE_AZURE_*</code>; unpause <code>_test</code>.</li>
+<li>Prod: same as test with live-landing-zone <code>PROD_*</code> keys. The finance UI stays off in prod.</li>
 <li>Rotate SP and SA secrets on the usual platform schedule.</li>
 </ol>
 <h3 id="explicit-non-goals">Explicit non-goals<a class="headerlink" href="#explicit-non-goals" title="Permanent link">&para;</a></h3>
@@ -3486,10 +3495,10 @@
     
       
       
-      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["content.code.annotate", "content.code.copy", "content.tabs.link", "navigation.indexes", "navigation.instant", "navigation.tabs", "navigation.tabs.sticky", "navigation.top", "navigation.tracking", "search.highlight", "search.share", "search.suggest"], "search": "../../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["content.code.annotate", "content.code.copy", "content.tabs.link", "navigation.indexes", "navigation.instant", "navigation.tabs", "navigation.tabs.sticky", "navigation.top", "navigation.tracking", "search.highlight", "search.share", "search.suggest"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
     
     
-      <script src="../../assets/javascripts/bundle.d7400e89.min.js"></script>
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
       
     
   </body>
