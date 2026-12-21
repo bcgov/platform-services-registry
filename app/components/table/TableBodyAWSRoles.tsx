@@ -35,7 +35,7 @@ interface TableProps {
   onDelete?: (user: User) => void;
 }
 
-export default function TableBodyAWSRoles({ rows, userRole, onDelete }: TableProps) {
+export default function TableBodyAWSRoles({ rows, userRole, onDelete }: Readonly<TableProps>) {
   const subHeader = [
     { field: 'firstName', headerName: 'First name' },
     { field: 'lastName', headerName: 'Last name' },
