@@ -165,7 +165,7 @@ export async function generateSession({
     const [user, userSession] = await Promise.all([
       prisma.user.findFirst({
         where: { idirGuid: token.idirGuid },
-        select: { id: true, email: true, image: true, idirGuid: true, archived: true },
+        select: { id: true, email: true, image: true, idirGuid: true },
       }),
       userSessionOverride ??
         prisma.userSession.findFirst({
@@ -173,7 +173,7 @@ export async function generateSession({
         }),
     ]);
 
-    if (!user || user.archived || !userSession || (!userSessionOverride && !userSession.accessToken)) {
+    if (!user || !userSession || (!userSessionOverride && !userSession.accessToken)) {
       session.roles = [];
       session.requiresRelogin = true;
     } else {
@@ -423,7 +423,7 @@ export const authOptions: AuthOptions = {
 
       const lastSeen = new Date();
 
-      let upsertedUser = await upsertUser(idir_guid, { lastSeen });
+      const upsertedUser = await upsertUser(idir_guid, { lastSeen });
       if (!upsertedUser) {
         const data = {
           providerUserId: '',
@@ -439,14 +439,14 @@ export const authOptions: AuthOptions = {
           jobTitle: '',
           lastSeen,
         };
-        upsertedUser = await prisma.user.upsert({
+        await prisma.user.upsert({
           where: { idirGuid: idir_guid },
           update: data,
           create: data,
         });
       }
 
-      return !upsertedUser.archived;
+      return true;
     },
     async jwt({ token, account }: { token: JWT; account: Account | null }) {
       if (account) {

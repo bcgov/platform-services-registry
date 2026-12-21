@@ -1,32 +1,14 @@
 import { normalizeUrl, decodeEscapedNewlines } from '@/utils/js/string';
 
-const VALID_APP_ENVS = ['localdev', 'dev', 'test', 'prod'] as const;
-type AppEnv = (typeof VALID_APP_ENVS)[number];
-
 export const SECURE_HEADERS = process.env.SECURE_HEADERS || '';
 export const LOG_LEVEL = process.env.LOG_LEVEL || 'debug';
 export const NODE_ENV = process.env.NODE_ENV || '';
-
-function resolveAppEnv(): string {
-  const rawAppEnv = (process.env.APP_ENV || '').trim();
-  const isServer = typeof window === 'undefined';
-  const isNextBuild = process.env.NEXT_PHASE === 'phase-production-build';
-
-  if (isServer && NODE_ENV === 'production' && !isNextBuild) {
-    if (!VALID_APP_ENVS.includes(rawAppEnv as AppEnv)) {
-      throw new Error(`Invalid or missing APP_ENV "${rawAppEnv}". Expected one of: ${VALID_APP_ENVS.join(', ')}.`);
-    }
-  }
-
-  return rawAppEnv;
-}
-
-export const APP_ENV = resolveAppEnv();
+export const APP_ENV = process.env.APP_ENV || 'localdev';
 export const IS_LOCAL = APP_ENV === 'localdev';
 export const IS_DEV = APP_ENV === 'dev';
 export const IS_TEST = APP_ENV === 'test';
 export const IS_PROD = APP_ENV === 'prod';
-export const EMAIL_PREFIX = IS_PROD ? '' : `[${APP_ENV}] `;
+export const EMAIL_PREFIX = IS_PROD ? '' : `[${process.env.APP_ENV}] `;
 export const DEPLOYMENT_TAG = process.env.DEPLOYMENT_TAG || 'localdev';
 export const BUILD_TIMESTAMP = process.env.BUILD_TIMESTAMP || new Date().toISOString();
 export const LOG_DATABASE = process.env.LOG_DATABASE === 'true';

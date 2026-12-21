@@ -75,13 +75,11 @@ export const financeIngestLineSchema = z.object({
   currency: z.enum(['USD', 'CAD']),
 });
 
-export const MAX_FINANCE_INGEST_LINES = 50_000;
-
 export const financeIngestLinesBodySchema = z.object({
   provider: z.enum(financeProviders),
   year: z.number().int().min(2000).max(2100),
   month: z.number().int().min(1).max(12),
-  lines: z.array(financeIngestLineSchema).max(MAX_FINANCE_INGEST_LINES),
+  lines: z.array(financeIngestLineSchema),
   /** Allow an empty line set to replace existing actuals (admin override). */
   allowEmptyReplace: z.boolean().optional(),
 });

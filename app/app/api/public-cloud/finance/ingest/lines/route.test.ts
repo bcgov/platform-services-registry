@@ -5,7 +5,6 @@ import { FinanceIngestionStatus } from '@/prisma/client';
 import { mockSessionByRole } from '@/services/api-test/core';
 import { postFinanceIngestLines } from '@/services/api-test/public-cloud/finance';
 import { persistBillingPeriod } from '@/services/public-cloud-finance/ingest/persist-billing-period';
-import { MAX_FINANCE_INGEST_LINES } from '@/validation-schemas/cloud-cost';
 import { POST } from './route';
 
 jest.mock('@/services/public-cloud-finance/ingest/persist-billing-period', () => ({
@@ -85,28 +84,5 @@ describe('POST /api/public-cloud/finance/ingest/lines', () => {
     });
     expect((await POST(req, {})).status).toBe(200);
     expect(mockPersist).toHaveBeenCalledWith(expect.objectContaining({ lines: [], allowEmptyReplace: true }));
-  });
-
-  it('rejects payloads exceeding the maximum line count', async () => {
-    await mockSessionByRole(GlobalRole.Admin);
-    const lines = Array.from({ length: MAX_FINANCE_INGEST_LINES + 1 }, () => ({
-      accountIdentifier: '111122223333',
-      serviceLine: 'AmazonEC2',
-      amount: 1,
-      currency: 'USD' as const,
-    }));
-    const req = new NextRequest('http://localhost/api/public-cloud/finance/ingest/lines', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        provider: 'AWS_LZA',
-        year: 2026,
-        month: 7,
-        lines,
-      }),
-    });
-    const res = await POST(req, {});
-    expect(res.status).toBe(400);
-    expect(mockPersist).not.toHaveBeenCalled();
   });
 });

@@ -160,7 +160,8 @@ describe('createApiHandler service account checks', () => {
       expect(res.status).toBe(401);
     });
 
-    it('rejects with 401 when Registry DB user is archived', async () => {
+    // Archiving is bookkeeping (e.g. the Azure AD sync), not an access flag.
+    it('allows a service account whose Registry DB user is archived', async () => {
       await prisma.user.update({
         where: { idirGuid: TEST_USER.idirGuid },
         data: { archived: true },
@@ -179,7 +180,7 @@ describe('createApiHandler service account checks', () => {
       };
 
       const res = await saHandler(makeAuthorizedRequest(), {});
-      expect(res.status).toBe(401);
+      expect(res.status).toBe(200);
     });
 
     // Existing Keycloak clients are not required to follow the Registry naming convention.

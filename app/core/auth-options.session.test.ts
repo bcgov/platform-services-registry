@@ -136,13 +136,15 @@ describe('auth-options session lifecycle', () => {
     expect(await prisma.userSession.count()).toBe(1);
   });
 
-  it('clears privileges when a browser session owner is archived', async () => {
+  // Archiving is bookkeeping (e.g. the Azure AD sync), not an access flag.
+  it('keeps privileges when a browser session owner is archived', async () => {
     const token = await login();
     const where = { idirGuid: TEST_USER.idirGuid };
     await prisma.user.update({ where, data: { archived: true } });
     try {
       const session = await generateSession({ session: {} as Session, token });
-      expect(session).toMatchObject({ requiresRelogin: true, roles: [], permissionList: [] });
+      expect(session.requiresRelogin).toBe(false);
+      expect(session.roles).toContain(GlobalRole.User);
     } finally {
       await prisma.user.update({ where, data: { archived: false } });
     }
