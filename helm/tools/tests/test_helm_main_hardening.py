@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -37,6 +38,12 @@ DISALLOWED_IMAGE_PREFIXES = ("junminahn/", "ghcr.io/egose/")
 BACKUP_IMAGE_REPO = "ghcr.io/bcgov/pltsvc-tools-database-tools"
 BACKUP_DEFAULT_IMAGE = f"{BACKUP_IMAGE_REPO}:0.11.1"
 SAMPLE_DIGEST = "sha256:" + ("a" * 64)
+DATABASE_TOOLS_IMAGE_NAME = "bcgov/pltsvc-tools-database-tools"
+DATABASE_TOOLS_JOB = "build-push-database-tools"
+DATABASE_TOOLS_DOCKERFILE = REPO_ROOT / "tools" / "database-tools" / "Dockerfile"
+DEPLOY_DEV_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "deploy-dev.yml"
+BUILD_DATABASE_TOOLS_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "build-push-database-tools.yml"
+DOCKER_BUILD_PUSH_ACTION_PREFIX = "egose/actions/docker-build-push@"
 
 
 def _charts_populated(chart_dir: Path) -> bool:
@@ -310,6 +317,25 @@ class TestServiceAccountScoping:
                 assert not _selector_matches(peer["podSelector"], _pod_labels(maintenance))
 
 
+def _assert_database_tools_publish_job(workflow: dict[str, Any], expected_tag: str) -> None:
+    job = workflow["jobs"][DATABASE_TOOLS_JOB]
+    permissions = job.get("permissions") or workflow.get("permissions") or {}
+    assert permissions == {"contents": "read", "packages": "write"}
+
+    build_steps = [
+        step for step in job.get("steps") or [] if str(step.get("uses", "")).startswith(DOCKER_BUILD_PUSH_ACTION_PREFIX)
+    ]
+    assert len(build_steps) == 1
+    params = build_steps[0]["with"]
+    assert params["image-name"] == DATABASE_TOOLS_IMAGE_NAME
+    assert params["docker-context"] == "tools/database-tools"
+    assert params["docker-file"] == "tools/database-tools/Dockerfile"
+
+    tags = [line.strip() for line in params["metadata-tags"].splitlines() if line.strip()]
+    assert f"type=raw,value={expected_tag}" in tags
+    assert "type=sha,format=long,prefix=,suffix=" in tags
+
+
 class TestBackupImageParameterization:
     def test_no_personal_images_or_latest_in_main_chart(self) -> None:
         chart_files = list((HELM_MAIN_DIR / "templates").rglob("*")) + sorted(HELM_MAIN_DIR.glob("values*.yaml"))
@@ -369,6 +395,32 @@ class TestBackupImageParameterization:
         with pytest.raises(subprocess.CalledProcessError) as error:
             _render_main_env(prepared_main_dir, "dev", extra_args=["--set", "backup.image.digest=sha256:bad"])
         assert "backup.image.digest" in error.value.stderr
+
+    def test_database_tools_dockerfile_pins_immutable_digest(self) -> None:
+        from_lines = [
+            line.strip()
+            for line in DATABASE_TOOLS_DOCKERFILE.read_text(encoding="utf-8").splitlines()
+            if line.strip().upper().startswith("FROM ")
+        ]
+        assert len(from_lines) == 1
+        assert re.fullmatch(r"FROM\s+[^\s:@]+@sha256:[0-9a-f]{64}", from_lines[0]) is not None
+
+    def test_ci_workflows_publish_database_tools_image(self) -> None:
+        main_values = yaml.safe_load((HELM_MAIN_DIR / VALUES_YAML).read_text(encoding="utf-8"))
+        expected_tag = str(main_values["backup"]["image"]["tag"])
+        assert expected_tag == "0.11.1"
+
+        deploy_dev = yaml.safe_load(DEPLOY_DEV_WORKFLOW.read_text(encoding="utf-8"))
+        deploy_triggers = deploy_dev.get("on", deploy_dev.get(True))
+        assert "tools/database-tools/**" in deploy_triggers["push"]["paths"]
+        assert DATABASE_TOOLS_JOB in deploy_dev["jobs"]["deploy"]["needs"]
+        _assert_database_tools_publish_job(deploy_dev, expected_tag)
+
+        db_tools_wf = yaml.safe_load(BUILD_DATABASE_TOOLS_WORKFLOW.read_text(encoding="utf-8"))
+        db_tools_triggers = db_tools_wf.get("on", db_tools_wf.get(True))
+        assert "workflow_dispatch" in db_tools_triggers
+        assert "tools/database-tools/**" in db_tools_triggers["push"]["paths"]
+        _assert_database_tools_publish_job(db_tools_wf, expected_tag)
 
 
 class TestMainNetworkPolicies:

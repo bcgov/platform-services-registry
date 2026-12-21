@@ -147,9 +147,10 @@ mongodb:
 backup:
   enabled: true
   serviceAccountName: 101ed4-vault
-  # Mirror or build the database-tools image (providing mongo-archive / mongo-unarchive)
-  # to ghcr.io/bcgov/pltsvc-tools-database-tools before deploying, and optionally set an
-  # immutable sha256 digest to pin releases.
+  # Built from tools/database-tools/Dockerfile and published automatically by CI
+  # (deploy-dev.yml and build-push-database-tools.yml) to
+  # ghcr.io/bcgov/pltsvc-tools-database-tools:0.11.1; optionally set an immutable
+  # sha256 digest to pin releases.
   image:
     registry: ghcr.io
     repository: bcgov/pltsvc-tools-database-tools
