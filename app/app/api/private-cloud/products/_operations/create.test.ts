@@ -286,6 +286,25 @@ describe('Create Private Cloud Request - Validations', () => {
     expect(responseData.decisionData.resourceRequests.development.gpu).toBe(4);
   });
 
+  it.each([GlobalRole.Admin, GlobalRole.PrivateAdmin])(
+    'normalizes GOLDDR and retains custom permanent quotas for %s',
+    async (role) => {
+      const product = createSamplePrivateCloudProductData({
+        data: { cluster: Cluster.GOLDDR, resourceRequests: resourceRequests2 },
+      });
+      await mockSessionByRole(role);
+      const response = await createPrivateCloudProduct({ ...product, golddrEnabled: true });
+      expect(response.status).toBe(200);
+      const { decisionStatus, requestData, decisionData } = await response.json();
+      expect(decisionStatus).toBe(DecisionStatus.PENDING);
+      for (const snapshot of [requestData, decisionData]) {
+        expect(snapshot.cluster).toBe(Cluster.GOLD);
+        expect(snapshot.golddrEnabled).toBe(true);
+        expect(snapshot.resourceRequests).toEqual(resourceRequests2);
+      }
+    },
+  );
+
   const customOversizedResourceRequests = {
     development: { cpu: 16, memory: 64, storage: 128, gpu: 2 },
     test: { cpu: 16, memory: 64, storage: 128, gpu: 2 },

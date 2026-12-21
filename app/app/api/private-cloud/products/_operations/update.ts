@@ -69,8 +69,6 @@ export default async function updateOp({
     licencePlate: product.licencePlate,
     status: product.status,
     cluster: product.cluster,
-    isTest: product.isTest,
-    golddrEnabled: rest.golddrEnabled,
     createdAt: product.createdAt,
     organization: { connect: { id: organizationId } },
     projectOwner: { connect: { id: projectOwnerId } },
@@ -117,10 +115,11 @@ export default async function updateOp({
   const previousRequest = await getLastEffectivePrivateCloudRequest(product.licencePlate);
 
   const newOrganization = await prisma.organization.findUnique({ where: { id: organizationId } });
-  const { changes, ...otherChangeMeta } = comparePrivateProductData(previousRequest?.decisionData, {
-    ...comparisonData,
-    organization: newOrganization,
-  });
+  // Admin flag changes happen independently of the last provisioned request.
+  const { changes, ...otherChangeMeta } = comparePrivateProductData(
+    { ...previousRequest?.decisionData, isTest: product.isTest },
+    { ...comparisonData, organization: newOrganization },
+  );
 
   const quotaChangeInfo = quotaChangeStatus.isEligibleForAutoApproval
     ? {}

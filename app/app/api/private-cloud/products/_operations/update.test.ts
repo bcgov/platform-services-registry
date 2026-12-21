@@ -639,6 +639,42 @@ describe('Update Private Cloud Product - Quota Auto-Approval Guards', () => {
     expect(editRequest.decisionStatus).toBe(DecisionStatus.PENDING);
   });
 
+  it('applies cooldown to increases added during review and preserves admin changes during provisioning', async () => {
+    const { product, request } = await createAndProvisionProduct(Cluster.GOLD, { golddrEnabled: false });
+    const licencePlate = request.licencePlate;
+    await mockSessionByIdirGuid(product.projectOwner.idirGuid);
+    const edit = await submitEditRequest(request, { golddrEnabled: true });
+    expect(edit.decisionStatus).toBe(DecisionStatus.PENDING);
+    expect(edit.changes?.quotasIncrease).toBe(false);
+
+    await mockSessionByRole(GlobalRole.PrivateReviewer);
+    const response = await makePrivateCloudRequestDecision(edit.id, {
+      ...edit.decisionData,
+      ...withDevCpu(edit, 1),
+      golddrEnabled: false,
+      isTest: true,
+      type: RequestType.EDIT,
+      decision: DecisionStatus.APPROVED,
+    });
+    expect(response.status).toBe(200);
+    const approved = await response.json();
+    expect(approved.decisionData.isTest).toBe(false);
+
+    // Simulate the dedicated admin endpoint changing the flag before the callback.
+    await prisma.privateCloudProduct.update({ where: { licencePlate }, data: { isTest: true } });
+    await provisionProduct(licencePlate);
+    const provisioned = await prisma.privateCloudProduct.findUniqueOrThrow({ where: { licencePlate } });
+    expect(provisioned.isTest).toBe(true);
+    expect(provisioned.resourceRequests.development.cpu).toBe(1);
+
+    mockDevCpuUsage(1000, 500);
+    await mockSessionByIdirGuid(product.projectOwner.idirGuid);
+    const nextEdit = await submitEditRequest(edit, { ...withDevCpu(edit, 1.5), golddrEnabled: false });
+    expect(nextEdit.decisionStatus).toBe(DecisionStatus.PENDING);
+    expect(nextEdit.decisionData.isTest).toBe(true);
+    expect(nextEdit.changes?.parentPaths).not.toContain('isTest');
+  });
+
   it('enforces cooldown on back-to-back quota increases while still auto-approving non-quota edits', async () => {
     const { product, request } = await createAndProvisionProduct(Cluster.SILVER, {
       creatorRole: GlobalRole.Admin,

@@ -1,4 +1,5 @@
 import prisma from '@/core/prisma';
+import { isQuotaUpgrade } from '@/helpers/quota-change';
 import {
   Cluster,
   DecisionStatus,
@@ -58,7 +59,7 @@ export function checkAutoApprovalEligibility({
 export async function hasRecentQuotaIncrease(licencePlate: string): Promise<boolean> {
   const cooldownCutoff = new Date(Date.now() - AUTO_APPROVAL_COOLDOWN_DAYS * 24 * 60 * 60 * 1000);
 
-  const recentRequest = await prisma.privateCloudRequest.findFirst({
+  const recentEdits = await prisma.privateCloudRequest.findMany({
     where: {
       licencePlate,
       type: RequestType.EDIT,
@@ -70,11 +71,6 @@ export async function hasRecentQuotaIncrease(licencePlate: string): Promise<bool
           DecisionStatus.PROVISIONED,
         ],
       },
-      changes: {
-        is: {
-          quotasIncrease: true,
-        },
-      },
       OR: [
         { decisionDate: { gte: cooldownCutoff } },
         { provisionedDate: { gte: cooldownCutoff } },
@@ -82,11 +78,18 @@ export async function hasRecentQuotaIncrease(licencePlate: string): Promise<bool
       ],
     },
     select: {
-      id: true,
+      originalData: { select: { resourceRequests: true } },
+      decisionData: { select: { resourceRequests: true } },
+      changes: { select: { quotasIncrease: true } },
     },
   });
 
-  return Boolean(recentRequest);
+  // Reviewers can revise quotas after submission. Use the approved values when both snapshots exist.
+  return recentEdits.some(({ originalData, decisionData, changes }) =>
+    originalData
+      ? isQuotaUpgrade(originalData.resourceRequests, decisionData.resourceRequests)
+      : changes?.quotasIncrease === true,
+  );
 }
 
 function extractResourceRequests(resourceRequests: ResourceRequestsEnv) {

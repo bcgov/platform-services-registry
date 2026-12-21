@@ -65,8 +65,12 @@ describe('usage-metrics PromQL queries', () => {
 
   it('sanitizes missing, NaN, and negative values in getLastTwoWeeksAvgUsage', async () => {
     mockedQueryPrometheus
-      .mockResolvedValueOnce([mockMetricPoint('NaN', 'api'), mockMetricPoint('-0.5', 'worker')])
-      .mockResolvedValueOnce([mockMetricPoint('1048576', 'sidecar')]);
+      .mockResolvedValueOnce([
+        mockMetricPoint('NaN', 'api'),
+        mockMetricPoint('-0.5', 'worker'),
+        mockMetricPoint('1junk', 'sidecar'),
+      ])
+      .mockResolvedValueOnce([mockMetricPoint('1048576', 'sidecar'), mockMetricPoint('+Inf', 'api')]);
 
     const result = await getLastTwoWeeksAvgUsage(Cluster.GOLD, 'abc123-prod', 'app-pod-1');
 
@@ -77,7 +81,7 @@ describe('usage-metrics PromQL queries', () => {
     ]);
   });
 
-  it('uses a 2-week average query for PVC storage usage instead of an instantaneous gauge', async () => {
+  it('averages PVC usage over two weeks including zeroes for intervals before mounting', async () => {
     mockedQueryPrometheus
       .mockResolvedValueOnce([mockMetricPoint('8589934592')])
       .mockResolvedValueOnce([mockMetricPoint('10737418240')])
@@ -87,11 +91,8 @@ describe('usage-metrics PromQL queries', () => {
 
     expect(mockedQueryPrometheus).toHaveBeenCalledTimes(3);
     const [usageQuery] = mockedQueryPrometheus.mock.calls[0];
-    expect(usageQuery).toContain(
-      'avg_over_time(kubelet_volume_stats_used_bytes{persistentvolumeclaim="data-pvc", namespace="abc123-dev"}[2w])',
-    );
-    expect(usageQuery).not.toBe(
-      'kubelet_volume_stats_used_bytes{persistentvolumeclaim="data-pvc", namespace="abc123-dev"}',
+    expect(usageQuery).toBe(
+      'avg_over_time((avg(avg_over_time(kubelet_volume_stats_used_bytes{persistentvolumeclaim="data-pvc", namespace="abc123-dev"}[15m])) or vector(0))[2w:15m])',
     );
 
     expect(result).toEqual({

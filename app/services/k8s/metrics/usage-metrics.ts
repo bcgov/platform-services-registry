@@ -12,7 +12,7 @@ export const SUSTAINED_USAGE_WINDOW_SECONDS = 14 * 86400;
 
 function parseNonNegativeMetricValue(rawValue?: string): number {
   if (!rawValue) return 0;
-  const parsed = Number.parseFloat(rawValue);
+  const parsed = Number(rawValue);
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
 }
 
@@ -47,7 +47,8 @@ export async function getLastTwoWeeksAvgUsage(cluster: Cluster, namespace: strin
 export async function getPvcUsage(cluster: Cluster, namespace: string, name: string) {
   const queryFilter = `persistentvolumeclaim="${name}", namespace="${namespace}"`;
   const [usageQuery, capacityQuery, freeInodesQuery] = [
-    `avg(avg_over_time(kubelet_volume_stats_used_bytes{${queryFilter}}[2w]))`,
+    // Count intervals without samples as zero so a newly mounted claim cannot look full for two weeks.
+    `avg_over_time((avg(avg_over_time(kubelet_volume_stats_used_bytes{${queryFilter}}[15m])) or vector(0))[2w:15m])`,
     `kubelet_volume_stats_capacity_bytes{${queryFilter}}`,
     `kubelet_volume_stats_inodes_free{${queryFilter}}`,
   ];
@@ -67,8 +68,7 @@ export async function getPvcUsage(cluster: Cluster, namespace: string, name: str
 
   const usage = parseNonNegativeMetricValue(usageStr);
   const requests = parseNonNegativeMetricValue(requestsStr);
-  const parsedFreeInodes = Number.parseInt(freeInodesStr, 10);
-  const freeInodes = Number.isFinite(parsedFreeInodes) && parsedFreeInodes >= 0 ? parsedFreeInodes : 0;
+  const freeInodes = Math.trunc(parseNonNegativeMetricValue(freeInodesStr));
 
   return { usage, requests, freeInodes };
 }

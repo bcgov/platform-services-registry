@@ -290,6 +290,26 @@ const goldRequests = {
 };
 
 describe('Review Private Cloud Request - Gold DR Validations', () => {
+  it('normalizes GOLDDR and preserves the submitted temporary flag during review', async () => {
+    await mockSessionByIdirGuid(productData.main.projectOwner.idirGuid);
+    const created = await createPrivateCloudProduct(productData.main);
+    expect(created.status).toBe(200);
+    const request = await created.json();
+
+    await mockSessionByRole(GlobalRole.PrivateReviewer);
+    const response = await makePrivateCloudRequestDecision(request.id, {
+      ...request.decisionData,
+      type: RequestType.CREATE,
+      cluster: Cluster.GOLDDR,
+      isTest: true,
+      golddrEnabled: true,
+      decision: DecisionStatus.APPROVED,
+    });
+    expect(response.status).toBe(200);
+    const { decisionData } = await response.json();
+    expect(decisionData).toMatchObject({ cluster: Cluster.GOLD, isTest: false, golddrEnabled: true });
+  });
+
   it('should successfully submit a create request with GOLD cluster and golddrEnabled', async () => {
     await mockSessionByIdirGuid(goldProductData.main.projectOwner.idirGuid);
 

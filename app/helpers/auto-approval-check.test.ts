@@ -110,7 +110,7 @@ describe('checkAutoApprovalEligibility', () => {
 
 describe('getQuotaChangeStatus', () => {
   const mockedGetResourceDetails = getResourceDetails as jest.Mock;
-  let findFirstSpy: jest.SpyInstance;
+  let findManySpy: jest.SpyInstance;
 
   beforeEach(() => {
     mockedGetResourceDetails.mockReset();
@@ -120,11 +120,11 @@ describe('getQuotaChangeStatus', () => {
         deployment: { usage: 2000 },
       }),
     );
-    findFirstSpy = jest.spyOn(prisma.privateCloudRequest, 'findFirst').mockResolvedValue(null);
+    findManySpy = jest.spyOn(prisma.privateCloudRequest, 'findMany').mockResolvedValue([]);
   });
 
   afterEach(() => {
-    findFirstSpy.mockRestore();
+    findManySpy.mockRestore();
   });
 
   it.each([
@@ -183,7 +183,7 @@ describe('getQuotaChangeStatus', () => {
   });
 
   it('requires manual review when a recent quota increase exists within the cooldown window', async () => {
-    findFirstSpy.mockResolvedValue({ id: 'recent-request-id' } as any);
+    findManySpy.mockResolvedValue([{ originalData: null, changes: { quotasIncrease: true } }]);
 
     const status = await evaluateQuotaChange(baseResources, withDevResources({ cpu: 6 }));
 
@@ -192,17 +192,60 @@ describe('getQuotaChangeStatus', () => {
     expect(status.isEligibleForAutoApproval).toBe(false);
     expect(mockedGetResourceDetails).not.toHaveBeenCalled();
 
-    const queryArg = findFirstSpy.mock.calls[0][0];
+    const queryArg = findManySpy.mock.calls[0][0];
     expect(queryArg.where.licencePlate).toBe('abc123');
-    expect(queryArg.where.changes).toEqual({ is: { quotasIncrease: true } });
+    expect(queryArg.where.type).toBe('EDIT');
     const cutoffDate = queryArg.where.OR[0].decisionDate.gte as Date;
     const elapsedDays = (Date.now() - cutoffDate.getTime()) / (24 * 60 * 60 * 1000);
     expect(elapsedDays).toBeGreaterThanOrEqual(AUTO_APPROVAL_COOLDOWN_DAYS - 0.01);
     expect(elapsedDays).toBeLessThanOrEqual(AUTO_APPROVAL_COOLDOWN_DAYS + 0.01);
   });
 
+  it('uses the approved quotas when a reviewer removes the requested increase', async () => {
+    findManySpy.mockResolvedValue([
+      {
+        originalData: { resourceRequests: baseResources },
+        decisionData: { resourceRequests: withDevResources({ cpu: 3 }) },
+        changes: { quotasIncrease: true },
+      },
+    ]);
+
+    const status = await evaluateQuotaChange(baseResources, withDevResources({ cpu: 6 }));
+    expect(status.isEligibleForAutoApproval).toBe(true);
+  });
+
+  it('checks every increase across environments and skips decreases', async () => {
+    mockedGetResourceDetails
+      .mockResolvedValueOnce(makeResourceDetail())
+      .mockResolvedValueOnce(
+        makeResourceDetail({ env: Env.tools, resourceType: ResourceType.storage, deployment: { usage: 3200 } }),
+      );
+    const status = await evaluateQuotaChange(baseResources, {
+      ...withDevResources({ cpu: 6 }),
+      production: { ...baseResources.production, memory: 4 },
+      tools: { ...baseResources.tools, storage: 12 },
+    });
+
+    expect(mockedGetResourceDetails.mock.calls.map(([{ env, resourceName }]) => [env, resourceName])).toEqual([
+      [Env.development, ResourceType.cpu],
+      [Env.tools, ResourceType.storage],
+    ]);
+    expect(status.isEligibleForAutoApproval).toBe(false);
+  });
+
+  it('requires review if a later environment exceeds its ceiling', async () => {
+    const current = { ...baseResources, tools: { ...baseResources.tools, memory: 32 } };
+    const status = await evaluateQuotaChange(current, {
+      ...withDevResources({ cpu: 6 }),
+      tools: { ...current.tools, memory: 33 },
+    });
+    expect(status.hasSignificantIncrease).toBe(true);
+    expect(status.isEligibleForAutoApproval).toBe(false);
+    expect(mockedGetResourceDetails).not.toHaveBeenCalled();
+  });
+
   it('allows non-quota edits and quota decreases even during cooldown or above ceiling', async () => {
-    findFirstSpy.mockResolvedValue({ id: 'recent-request-id' } as any);
+    findManySpy.mockResolvedValue([{ originalData: null, changes: { quotasIncrease: true } }]);
 
     const highQuotaResources = withDevResources({ cpu: AUTO_APPROVAL_MAX_CPU + 8 });
 
@@ -218,6 +261,6 @@ describe('getQuotaChangeStatus', () => {
     expect(decreaseStatus.hasChange).toBe(true);
     expect(decreaseStatus.hasIncrease).toBe(false);
     expect(decreaseStatus.isEligibleForAutoApproval).toBe(true);
-    expect(findFirstSpy).not.toHaveBeenCalled();
+    expect(findManySpy).not.toHaveBeenCalled();
   });
 });
