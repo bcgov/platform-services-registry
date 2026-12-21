@@ -23,6 +23,11 @@ UNTRUSTED_RUN_EXPR_RE = re.compile(
     r"\$\{\{\s*(?:inputs\.|github\.event\.inputs\.|github\.event\.release\.|steps\.[^}]+\.outputs\.)"
 )
 PINNED_ACTION_RE = re.compile(r"@[0-9a-f]{40}$")
+# Expressions whose values are fixed by GitHub (step outcomes, event name, actor login)
+# and are safe to interpolate into an actions/github-script template.
+TRUSTED_SCRIPT_EXPR_RE = re.compile(
+    r"\$\{\{\s*(?:steps\.[A-Za-z0-9_-]+\.outcome|github\.actor|github\.event_name)\s*\}\}"
+)
 
 HARDENED_WORKFLOWS = [
     RELEASE_WORKFLOW,
@@ -112,7 +117,7 @@ def test_no_expression_interpolation_in_hardened_scripts_and_runs(yaml_path: Pat
         uses = step.get("uses", "")
         with_block = step.get("with", {})
         if "actions/github-script" in uses and isinstance(with_block, dict):
-            script = with_block.get("script", "")
+            script = TRUSTED_SCRIPT_EXPR_RE.sub("", with_block.get("script", ""))
             assert not EXPRESSION_RE.search(script), (
                 f"{yaml_path.relative_to(REPO_ROOT)} [{scope}] step '{step.get('name', '')}' "
                 f"interpolates GitHub expressions directly in actions/github-script script:"
@@ -240,7 +245,7 @@ def test_ms_teams_notification_sends_literal_payload():
         ("terraform-sysdig.yml", "tf-sysdig", "SYSDIG"),
     ],
 )
-def test_terraform_workflows_isolate_pr_validation_from_secrets(
+def test_terraform_workflows_plan_on_pr_and_apply_saved_plan_on_main(
     workflow_name: str,
     expected_env: str,
     expected_secret_marker: str,
@@ -248,46 +253,58 @@ def test_terraform_workflows_isolate_pr_validation_from_secrets(
     path = WORKFLOWS_DIR / workflow_name
     doc = load_yaml(path)
 
+    # Workflow keys "on" parse as True under YAML 1.1.
+    triggers = doc.get("on", doc.get(True))
+    assert set(triggers) == {"push", "pull_request", "workflow_dispatch"}
+    assert "pull_request_target" not in triggers
+
     jobs = doc["jobs"]
-    assert set(jobs.keys()) == {"validate", "apply"}
+    assert set(jobs.keys()) == {"terraform"}
+    job = jobs["terraform"]
+    assert job.get("environment", {}).get("name") == expected_env
+    steps = job[STEPS_KEY]
 
-    validate_job = jobs["validate"]
-    assert validate_job.get("if") == "github.event_name == 'pull_request'"
-    assert validate_job.get("permissions") == {"contents": "read"}
-    assert "environment" not in validate_job
+    for step in steps:
+        run_cmd = step.get("run", "")
+        assert "secrets." not in run_cmd, f"{workflow_name} step '{step.get('name')}' inlines secrets in run:"
+        assert "tfvars" not in run_cmd
 
-    validate_serialized = yaml.safe_dump(validate_job)
-    for forbidden in ("secrets.", "OPENSHIFT_TOKEN", "CLIENT_SECRET", "SYSDIG", SETUP_OPENSHIFT_ACTION):
-        assert forbidden not in validate_serialized, f"{workflow_name} validate job must not reference {forbidden}"
+    pr_if = "github.event_name == 'pull_request'"
+    pr_plan = find_step(steps, "Terraform Plan")
+    assert pr_plan.get("if") == pr_if
+    assert pr_plan.get("continue-on-error") is True
+    assert "terraform plan -no-color" in pr_plan["run"]
+    assert "GITHUB_ENV" in pr_plan["run"]
+    assert all(key.startswith("TF_VAR_") for key in pr_plan["env"])
+    assert expected_secret_marker in str(pr_plan["env"])
 
-    validate_runs = "\n".join(s.get("run", "") for s in validate_job[STEPS_KEY])
-    assert "terraform fmt -check" in validate_runs
-    assert "terraform init -backend=false" in validate_runs
-    assert "terraform validate" in validate_runs
+    comment = find_step(steps, "Create Comment")
+    assert comment.get("if") == pr_if
+    assert "actions/github-script" in comment["uses"]
+    script = comment["with"]["script"]
+    assert "process.env.PLAN" in script
+    assert "github.rest.issues.createComment" in script
+    assert "github.event." not in script
+    assert doc["permissions"].get("pull-requests") == "write"
 
-    apply_job = jobs["apply"]
-    apply_if = apply_job.get("if", "")
-    assert "pull_request" not in apply_if
-    assert "github.event_name == 'push'" in apply_if
-    assert "github.event_name == 'workflow_dispatch'" in apply_if
-    assert "refs/heads/main" in apply_if
-    assert apply_job.get("environment", {}).get("name") == expected_env
+    plan_status = find_step(steps, "Terraform Plan Status")
+    assert plan_status.get("if") == "steps.plan.outcome == 'failure'"
 
-    apply_serialized = yaml.safe_dump(apply_job)
-    assert "OPENSHIFT_TOKEN" in apply_serialized
-    assert expected_secret_marker in apply_serialized
-
-    apply_runs = "\n".join(s.get("run", "") for s in apply_job[STEPS_KEY])
-    assert "terraform fmt -check" in apply_runs
-    assert "terraform init" in apply_runs
-    assert "GITHUB_ENV" not in apply_runs
-    plan = find_step(apply_job[STEPS_KEY], "Terraform Plan")
-    assert plan["run"] == "terraform plan -no-color -out=tfplan"
-    assert not plan.get("continue-on-error")
-    assert expected_secret_marker in str(plan["env"])
-    apply = find_step(apply_job[STEPS_KEY], "Terraform Apply")
+    apply_plan = find_step(steps, "Terraform Plan for Apply")
+    apply = find_step(steps, "Terraform Apply")
+    for step in (apply_plan, apply):
+        step_if = step.get("if", "")
+        assert "pull_request" not in step_if
+        assert "github.event_name == 'push'" in step_if
+        assert "github.event_name == 'workflow_dispatch'" in step_if
+        assert "github.ref == 'refs/heads/main'" in step_if
+    assert apply_plan["run"] == "terraform plan -no-color -out=tfplan"
+    assert not apply_plan.get("continue-on-error")
+    assert all(key.startswith("TF_VAR_") for key in apply_plan["env"])
+    assert expected_secret_marker in str(apply_plan["env"])
     assert apply["run"] == "terraform apply -auto-approve tfplan"
     assert "env" not in apply
+    assert steps.index(apply_plan) < steps.index(apply)
 
 
 def test_setup_openshift_enables_tls_verification_and_supports_custom_ca():
