@@ -1,7 +1,7 @@
 import { Session } from 'next-auth';
 import prisma from '@/core/prisma';
 import { getPrivateCloudProductContext } from '@/helpers/product';
-import { Prisma, PrivateCloudProductMemberRole } from '@/prisma/client';
+import { Prisma, PrivateCloudProductMemberRole, ProjectStatus } from '@/prisma/client';
 import { PrivateCloudProductWebhookDecorate } from '@/types/doc-decorate';
 import {
   PrivateCloudProductWebhookDetail,
@@ -11,6 +11,55 @@ import {
 } from '@/types/private-cloud';
 import { createSessionModel } from './core';
 
+export const webhookProductSelect = {
+  projectOwnerId: true,
+  primaryTechnicalLeadId: true,
+  secondaryTechnicalLeadId: true,
+  members: true,
+  organizationId: true,
+  status: true,
+} satisfies Prisma.PrivateCloudProductSelect;
+
+export type WebhookProductContextSource = Prisma.PrivateCloudProductGetPayload<{
+  select: typeof webhookProductSelect;
+}>;
+
+export function getPrivateCloudProductWebhookPermissions(
+  product: WebhookProductContextSource | null,
+  session: Session,
+) {
+  if (!product) {
+    return {
+      view: false,
+      edit: false,
+      delete: false,
+    };
+  }
+
+  const { permissions } = session;
+  const isActive = product.status === ProjectStatus.ACTIVE;
+  const { isMaintainer, isViewer, isEditor, isMinistryReader, isMinistryEditor } = getPrivateCloudProductContext(
+    product,
+    session,
+  );
+
+  const canView =
+    permissions.viewPrivateProductWebhook ||
+    isMaintainer ||
+    isViewer ||
+    isEditor ||
+    isMinistryReader ||
+    isMinistryEditor;
+
+  const canEdit = isActive && (permissions.editPrivateProductWebhook || isMaintainer || isEditor || isMinistryEditor);
+
+  return {
+    view: canView,
+    edit: canEdit,
+    delete: canEdit,
+  };
+}
+
 async function baseFilter(session: Session) {
   if (!session.isUser && !session.isServiceAccount) return false;
   if (session.permissions.viewPrivateProductWebhook) return true;
@@ -18,22 +67,27 @@ async function baseFilter(session: Session) {
   const { user, organizationIds } = session;
 
   const productFilters: Prisma.PrivateCloudProductWhereInput[] = [
-    { projectOwnerId: user.id },
-    { primaryTechnicalLeadId: user.id },
-    { secondaryTechnicalLeadId: user.id },
-    {
-      members: {
-        some: {
-          userId: user.id,
-          roles: {
-            hasSome: [PrivateCloudProductMemberRole.EDITOR, PrivateCloudProductMemberRole.VIEWER],
-          },
-        },
-      },
-    },
     { organizationId: { in: organizationIds.editor } },
     { organizationId: { in: organizationIds.reader } },
   ];
+
+  if (user.id) {
+    productFilters.push(
+      { projectOwnerId: user.id },
+      { primaryTechnicalLeadId: user.id },
+      { secondaryTechnicalLeadId: user.id },
+      {
+        members: {
+          some: {
+            userId: user.id,
+            roles: {
+              hasSome: [PrivateCloudProductMemberRole.EDITOR, PrivateCloudProductMemberRole.VIEWER],
+            },
+          },
+        },
+      },
+    );
+  }
 
   const products = await prisma.privateCloudProduct.findMany({
     where: { OR: productFilters },
@@ -49,50 +103,16 @@ async function decorate<T extends PrivateCloudProductWebhookSimple | PrivateClou
   doc: T,
   session: Session,
 ) {
-  const { permissions } = session;
   const decoratedDoc = doc as T & PrivateCloudProductWebhookDecorate;
 
-  const product = await prisma.privateCloudProduct.findUnique({
-    where: { licencePlate: doc.licencePlate },
-    select: {
-      projectOwnerId: true,
-      primaryTechnicalLeadId: true,
-      secondaryTechnicalLeadId: true,
-      members: true,
-      organizationId: true,
-    },
-  });
+  const product = doc.licencePlate
+    ? await prisma.privateCloudProduct.findUnique({
+        where: { licencePlate: doc.licencePlate },
+        select: webhookProductSelect,
+      })
+    : null;
 
-  if (!product) {
-    decoratedDoc._permissions = {
-      view: false,
-      edit: false,
-      delete: false,
-    };
-
-    return decoratedDoc;
-  }
-
-  const { isMaintainer, isViewer, isEditor, isMinistryReader, isMinistryEditor } = getPrivateCloudProductContext(
-    product,
-    session,
-  );
-
-  const canView =
-    permissions.viewPrivateProductWebhook ||
-    isMaintainer ||
-    isViewer ||
-    isEditor ||
-    isMinistryReader ||
-    isMinistryEditor;
-
-  const canEdit = permissions.editPrivateProductWebhook || isMaintainer || isEditor || isMinistryEditor;
-
-  decoratedDoc._permissions = {
-    view: canView,
-    edit: canEdit,
-    delete: canEdit,
-  };
+  decoratedDoc._permissions = getPrivateCloudProductWebhookPermissions(product, session);
 
   return decoratedDoc;
 }

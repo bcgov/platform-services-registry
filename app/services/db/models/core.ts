@@ -74,6 +74,9 @@ type UpsertArgs = {
   where?: any;
   create?: any;
   update?: any;
+  options?: {
+    skipPermissionCheck?: boolean;
+  };
 };
 
 type Decoration = {
@@ -256,15 +259,22 @@ export function createSessionModel<
   async function upsertItem(args: TUpsertArgs, session: Session): Promise<ReadResult<TDetailDecorated, TUpsertArgs>>;
   async function upsertItem(args: TUpsertArgs): Promise<ReadResult<TDetail, TUpsertArgs>>;
   async function upsertItem(
-    { where = {}, select, ...otherArgs }: TUpsertArgs,
+    { where = {}, select, options, ...otherArgs }: TUpsertArgs,
     session?: Session,
   ): Promise<ReadResult<TDetail | TDetailDecorated, TUpsertArgs>> {
+    const { skipPermissionCheck = false } = options ?? {};
     const finalArgs = { where, ...otherArgs } as TUpsertArgs;
 
     const one = await model.findFirst({ where });
     // Update document
     if (one) {
-      const updateArgs = { where, select, include: otherArgs.include, data: otherArgs.update } as TUpdateArgs;
+      const updateArgs = {
+        where,
+        select,
+        include: otherArgs.include,
+        data: otherArgs.update,
+        options,
+      } as TUpdateArgs;
       const result = session ? await updateItem(updateArgs, session) : await updateItem(updateArgs);
 
       return {
@@ -279,6 +289,13 @@ export function createSessionModel<
     }
 
     // Create document
+    if (session && !skipPermissionCheck) {
+      const candidate = await decorate({ ...where, ...otherArgs.create }, session, false);
+      if (!candidate?._permissions.edit) {
+        return { data: null, args: finalArgs };
+      }
+    }
+
     const createArgs = { select, include: otherArgs.include, data: otherArgs.create } as TCreateArgs;
     const result = session ? await createItem(createArgs, session) : await createItem(createArgs);
 

@@ -35,19 +35,27 @@ export default function FormWebhooks({
         <FormErrorNotification />
         <form
           onSubmit={methods.handleSubmit(async (formData) => {
-            const result = await upsertPrivateCloudProductWebhook(data.licencePlate, formData);
-            if (result) {
-              success({ title: 'Webhook', message: 'Updated!' });
-            } else {
+            if (disabled) return;
+
+            try {
+              const result = await upsertPrivateCloudProductWebhook(data.licencePlate, formData);
+              if (result) {
+                success({ title: 'Webhook', message: 'Updated!' });
+              } else {
+                failure({ title: 'Webhook', message: 'Failed to update!' });
+              }
+            } catch {
               failure({ title: 'Webhook', message: 'Failed to update!' });
             }
           })}
           autoComplete="off"
         >
           <Webhooks disabled={disabled} />
-          <Button variant="success" type="submit" className="mt-1">
-            Update
-          </Button>
+          {!disabled && (
+            <Button variant="success" type="submit" className="mt-1">
+              Update
+            </Button>
+          )}
         </form>
       </FormProvider>
     </div>
