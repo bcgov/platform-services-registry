@@ -9,31 +9,17 @@ from airflow.utils.trigger_rule import TriggerRule
 from _task_failure_callback import send_alert
 from kubernetes.client import (
     V1EnvVar,
-    V1EnvVarSource,
     V1PersistentVolumeClaimVolumeSource,
     V1ResourceRequirements,
-    V1SecretKeySelector,
     V1Volume,
     V1VolumeMount,
 )
+from _k8s_env import secret_env_var
 from _projects import fetch_sonarscan_projects_from_env, load_sonarscan_results
 
 YESTERDAY = datetime.now() - timedelta(days=1)
 CONCURRENCY = 5
 MONGO_CONN_ID = "pltsvc-dev"
-AIRFLOW_VARIABLES_SECRET = "airflow-variables"  # pragma: allowlist secret
-
-
-def _secret_env_var(name: str, key: str | None = None) -> V1EnvVar:
-    return V1EnvVar(
-        name=name,
-        value_from=V1EnvVarSource(
-            secret_key_ref=V1SecretKeySelector(
-                name=AIRFLOW_VARIABLES_SECRET,
-                key=key or name,
-            )
-        ),
-    )
 
 
 with DAG(
@@ -74,11 +60,11 @@ with DAG(
                         value="{{" + "ti.xcom_pull(task_ids='fetch-sonarscan-projects-dev', key='{}')".format(i) + "}}",
                     ),
                     V1EnvVar(name="CONTEXT", value=MONGO_CONN_ID),
-                    _secret_env_var("GH_TOKEN"),
-                    _secret_env_var("SONARQUBE_URL"),
-                    _secret_env_var("SONARQUBE_TOKEN"),
-                    _secret_env_var("SONARQUBE_USER"),
-                    _secret_env_var("SONARQUBE_PASS"),
+                    secret_env_var("GH_TOKEN"),
+                    secret_env_var("SONARQUBE_URL"),
+                    secret_env_var("SONARQUBE_TOKEN"),
+                    secret_env_var("SONARQUBE_USER"),
+                    secret_env_var("SONARQUBE_PASS"),
                 ],
                 container_resources=V1ResourceRequirements(
                     limits={"memory": "3Gi", "cpu": "1000m"},
