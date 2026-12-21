@@ -66,7 +66,24 @@ const ZAP_REPORT_SANITIZE_OPTIONS: sanitizeHtml.IOptions = {
   },
   allowedSchemes: ['http', 'https', 'mailto'],
   allowedSchemesByTag: {
-    a: ['http', 'https', 'mailto'],
+    // Only the transform below can produce an about: URL.
+    a: ['http', 'https', 'mailto', 'about'],
+  },
+  transformTags: {
+    a(tagName, attribs) {
+      // Relative URLs in srcdoc resolve against the registry page. Only fragments
+      // belong to the report. Rewrite before sanitize-html escapes the attribute.
+      const href = attribs.href?.trim() ?? '';
+      if (href.startsWith('#')) {
+        attribs.href = `about:srcdoc${href}`;
+        delete attribs.target;
+      } else if (/^(?:https?:\/\/|mailto:)/i.test(href)) {
+        attribs.href = href;
+      } else {
+        delete attribs.href;
+      }
+      return { tagName, attribs };
+    },
   },
   allowProtocolRelative: false,
   disallowedTagsMode: 'discard',
@@ -74,19 +91,10 @@ const ZAP_REPORT_SANITIZE_OPTIONS: sanitizeHtml.IOptions = {
   allowVulnerableTags: true, // Allow report <style> blocks inside the sandboxed iframe
 };
 
-function rewriteReportLocalFragmentLinks(sanitizedHtml: string): string {
-  // Runs strictly after sanitizeHtml has escaped text nodes and stripped disallowed schemes
-  // (including arbitrary `about:` URLs), rewriting only report-local `#fragment` anchors so
-  // clicking summary links inside `<iframe sandbox="" srcDoc>` stays within `about:srcdoc`.
-  return sanitizedHtml.replace(/<a\b[^>]*>/gi, (anchorTag) =>
-    anchorTag.replace(/(\shref=")#([^"]*")/i, '$1about:srcdoc#$2'),
-  );
-}
-
 export function sanitizeZapReportHtml(html: string): string {
   if (!html) {
     return '';
   }
 
-  return rewriteReportLocalFragmentLinks(sanitizeHtml(html, ZAP_REPORT_SANITIZE_OPTIONS));
+  return sanitizeHtml(html, ZAP_REPORT_SANITIZE_OPTIONS);
 }

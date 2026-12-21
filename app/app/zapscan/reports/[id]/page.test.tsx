@@ -102,11 +102,23 @@ describe('sanitizeZapReportHtml', () => {
       'href="about:srcdoc#alert-1"',
       '&lt;a href="#escaped-text"&gt;',
     ]);
-
-    // Resolving the rewritten fragment against the embedding report page URL stays on about:srcdoc
-    const resolved = new URL('about:srcdoc#alert-1', 'https://registry.developer.gov.bc.ca/zapscan/reports/report-1');
-    expect(resolved.href).toBe('about:srcdoc#alert-1');
   });
+
+  it('rewrites only parsed fragment links and safely escapes the decoded attribute', () => {
+    const style = '<style>/* <a href="#literal"> */</style>';
+    const output = sanitizeZapReportHtml(
+      style + '<a target="_blank" href=" &#35;risk&amp;&quot;&gt;&lt; ">Risk</a><a name="risk"></a>',
+    );
+
+    expect(output).toBe(style + '<a href="about:srcdoc#risk&amp;&quot;&gt;&lt;">Risk</a><a name="risk"></a>');
+  });
+
+  it.each(['/relative', '../other', '?query', 'https:relative', 'aBout&#58;srcdoc#raw', 'java&#9;script:bad()'])(
+    'removes relative or untrusted href %s',
+    (href) => {
+      expect(sanitizeZapReportHtml(`<a href="${href}">Link</a>`)).toBe('<a>Link</a>');
+    },
+  );
 
   it('preserves standard ZAP report structure, styling, headings, tables, and lists', () => {
     const input = `
@@ -176,6 +188,7 @@ describe('ZAP scan report Page', () => {
       data: {
         id: 'report-1',
         html:
+          '<style>@import "https://example.invalid/report.css";</style>' +
           '<h1>ZAP Report</h1>' +
           '<script>document.cookie</script>' +
           '<img src="x" onerror="bad()" />' +
@@ -200,6 +213,8 @@ describe('ZAP scan report Page', () => {
     expect(element.props.dangerouslySetInnerHTML).toBeUndefined();
 
     const srcDoc = element.props.srcDoc ?? '';
+    const policy = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
+    expect(srcDoc.startsWith(`<meta http-equiv="Content-Security-Policy" content="${policy}"><style>`)).toBe(true);
     expect(srcDoc).toContain('<h1>ZAP Report</h1>');
     expect(srcDoc).toContain('<td>CSP Header Not Set</td>');
     expect(srcDoc).not.toContain('<script');

@@ -20,6 +20,14 @@ function createRequestWithSensitiveHeaders() {
   });
 }
 
+function expectRequestHeadersForwardedOnly(request: NextRequest, response: Response) {
+  // Next.js consumes these internal overrides before sending the response to the client.
+  for (const [name, value] of request.headers) {
+    expect(response.headers.get(name)).toBeNull();
+    expect(response.headers.get(`x-middleware-request-${name}`)).toBe(value);
+  }
+}
+
 describe('middleware response headers', () => {
   afterAll(() => {
     if (ORIGINAL_SECURE_HEADERS === undefined) {
@@ -35,10 +43,7 @@ describe('middleware response headers', () => {
 
     const response = middleware(request);
 
-    expect(response.headers.get('cookie')).toBeNull();
-    expect(response.headers.get('authorization')).toBeNull();
-    expect(response.headers.get('x-custom-header')).toBeNull();
-    expect(response.headers.get('x-internal-token')).toBeNull();
+    expectRequestHeadersForwardedOnly(request, response);
 
     const csp = response.headers.get('content-security-policy');
     expect(csp).toBeTruthy();
@@ -57,10 +62,7 @@ describe('middleware response headers', () => {
 
     const response = middleware(request);
 
-    expect(response.headers.get('cookie')).toBeNull();
-    expect(response.headers.get('authorization')).toBeNull();
-    expect(response.headers.get('x-custom-header')).toBeNull();
-    expect(response.headers.get('x-internal-token')).toBeNull();
+    expectRequestHeadersForwardedOnly(request, response);
     expect(response.headers.get('content-security-policy')).toBeNull();
   });
 });

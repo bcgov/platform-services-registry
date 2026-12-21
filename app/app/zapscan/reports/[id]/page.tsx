@@ -3,6 +3,9 @@ import { authOptions } from '@/core/auth-options';
 import { models } from '@/services/db';
 import { sanitizeZapReportHtml } from './sanitize';
 
+// A sandbox still permits CSS resource requests. Apply this policy before any report styles.
+const REPORT_CSP = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
+
 export default async function Page({ params: paramsProm }: { params: Promise<{ id: string }> }) {
   const params = await paramsProm;
   const session = await getServerSession(authOptions);
@@ -20,6 +23,9 @@ export default async function Page({ params: paramsProm }: { params: Promise<{ i
   );
 
   const sanitizedHtml = sanitizeZapReportHtml(result?.html || '');
+  const srcDoc = sanitizedHtml
+    ? `<meta http-equiv="Content-Security-Policy" content="${REPORT_CSP}">${sanitizedHtml}`
+    : '';
 
-  return <iframe title="ZAP Scan Report" sandbox="" srcDoc={sanitizedHtml} className="w-full h-screen border-0" />;
+  return <iframe title="ZAP Scan Report" sandbox="" srcDoc={srcDoc} className="w-full h-screen border-0" />;
 }
