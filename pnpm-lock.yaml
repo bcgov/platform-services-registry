@@ -184,10 +184,10 @@ settings:
 overrides:
   conventional-changelog-conventionalcommits: ^10.0.0
   eslint-plugin-react-hooks: ^7.0.0
-  next@^16: '>=16.5.2'
+  next@^16: ^16.5.2
   undici@^7: ^7.30.2
-  undici@^8: '>=8.12.2'
-  ws: '>=8.23.0'
+  undici@^8: ^8.12.2
+  ws: ^8.23.0
 
 importers:
 
@@ -413,7 +413,7 @@ importers:
         specifier: ^2.29.3
         version: 2.29.3
       next:
-        specifier: '>=16.5.2'
+        specifier: ^16.5.2
         version: 16.5.3(@babel/core@7.29.7(supports-color@8.1.1))(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(babel-plugin-macros@3.1.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       next-auth:
         specifier: ^4.24.12
@@ -5979,7 +5979,7 @@ packages:
   isomorphic-ws@5.0.0:
     resolution: {integrity: sha512-muId7Zzn9ywDsyXgTIafTry2sV3nySZeUDe6YedVd1Hvuuep5AsIlqK+XefWpYTyJG5e503F2xIuT2lcU6rCSw==}
     peerDependencies:
-      ws: '>=8.23.0'
+      ws: ^8.23.0
 
   issue-parser@7.0.2:
     resolution: {integrity: sha512-7atWPjhGEIX3JEtMrOYd8TKzboYlq+5sNbdl9POiLYOI14G5HZiQbZP0Xj5EZdrufQVXfJlpTV0hys0CuxwxZw==}
@@ -6775,7 +6775,7 @@ packages:
     resolution: {integrity: sha512-NnjYtjrSOAx/TIVFGTX4IfI/9yHnNpi4B7FuLUwuV20v2Zxgr2OGP/YN0ynJuI7y8QOnTBPitfOdEXZrVvhIuA==}
     peerDependencies:
       '@auth/core': 0.34.3
-      next: '>=16.5.2'
+      next: ^16.5.2
       nodemailer: ^7.0.7
       react: ^17.0.2 || ^18 || ^19
       react-dom: ^17.0.2 || ^18 || ^19
