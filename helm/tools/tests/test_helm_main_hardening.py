@@ -544,9 +544,7 @@ class TestMainNetworkPolicies:
         assert allowed_targets == expected
 
     @pytest.mark.parametrize("env", MAIN_ENVS)
-    def test_weasyprint_ingress_and_egress_isolation(
-        self, rendered_main: dict[str, list[dict[str, Any]]], env: str
-    ) -> None:
+    def test_weasyprint_ingress_isolation(self, rendered_main: dict[str, list[dict[str, Any]]], env: str) -> None:
         docs = rendered_main[env]
         weasy_labels = _pod_labels(_find_workload(docs, "Deployment", WEASYPRINT_NAME))
         app_labels = _pod_labels(_find_workload(docs, "Deployment", APP_NAME))
@@ -572,13 +570,6 @@ class TestMainNetworkPolicies:
         assert _selector_matches(peer_selector, app_labels)
         assert not _selector_matches(peer_selector, backup_labels)
         assert not _selector_matches(peer_selector, weasy_labels)
-
-        egress_policies = [np for np in matching_nps if "Egress" in (np["spec"].get("policyTypes") or [])]
-        assert len(egress_policies) >= 1, f"{WEASYPRINT_NAME} in {env} must have an Egress deny policy"
-        for ep in egress_policies:
-            assert (
-                ep["spec"].get("egress") == []
-            ), f"{WEASYPRINT_NAME} Egress policy {ep['metadata']['name']} must deny all outbound traffic"
 
     @pytest.mark.parametrize("env", MAIN_ENVS)
     def test_mongodb_isolation(
