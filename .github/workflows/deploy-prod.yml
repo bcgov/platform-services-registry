@@ -41,8 +41,11 @@ jobs:
         RELEASE_TAG: ${{ github.event.release.tag_name }}
         TARGET_NAMESPACE: ${{ vars.OPENSHIFT_NAMESPACE }}
       run: |
-        vtag="$RELEASE_TAG"
-        make upgrade NAMESPACE="$TARGET_NAMESPACE" IMAGE_TAG="${vtag#v}"
+        if [[ ! "$RELEASE_TAG" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+          echo "Error: invalid release tag" >&2
+          exit 1
+        fi
+        make upgrade NAMESPACE="$TARGET_NAMESPACE" IMAGE_TAG="${RELEASE_TAG#v}"
         kubectl rollout status deployment/pltsvc-app
       working-directory: ./helm/main
 
@@ -56,10 +59,7 @@ jobs:
           title: "🚀 Deployment to Prod was successful",
           body: ("Read the changes: https://github.com/bcgov/platform-services-registry/blob/main/CHANGELOG.md#" + $tag)
         }')
-        EOF=$(openssl rand -hex 16)
-        echo "payload<<$EOF" >> "$GITHUB_OUTPUT"
-        echo "$payload" >> "$GITHUB_OUTPUT"
-        echo "$EOF" >> "$GITHUB_OUTPUT"
+        printf 'payload=%s\n' "$payload" >> "$GITHUB_OUTPUT"
 
     - name: Notify MS Teams on Success
       if: success()

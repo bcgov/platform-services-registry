@@ -39,12 +39,11 @@ jobs:
         INPUT_TAG: ${{ github.event.inputs.tag }}
       run: |
         if [ -n "$INPUT_TAG" ]; then
-          if ! printf '%s\n' "$INPUT_TAG" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+          if [[ ! "$INPUT_TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "Error: provided tag does not follow semantic versioning (major.minor.patch)" >&2
             exit 1
           fi
           NEXT_VERSION="$INPUT_TAG"
-          NEXT_VERSION="${NEXT_VERSION//v}"
         else
           LAST_TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "")
           if [ -z "$LAST_TAG" ]; then
@@ -52,7 +51,7 @@ jobs:
             exit 1
           fi
 
-          if [[ $LAST_TAG =~ v([0-9]+)\.([0-9]+)\.([0-9]+) ]]; then
+          if [[ "$LAST_TAG" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)(-[0-9A-Za-z.-]+)?$ ]]; then
             MAJOR="${BASH_REMATCH[1]}"
             MINOR="${BASH_REMATCH[2]}"
             PATCH="${BASH_REMATCH[3]}"
@@ -62,14 +61,11 @@ jobs:
           fi
 
           echo "Last tag: $LAST_TAG"
-          COMMIT_MESSAGES=$(git log ${LAST_TAG}..HEAD --pretty=format:%B)
-          echo "Commit messages since last tag:"
-          echo "$COMMIT_MESSAGES"
+          COMMIT_MESSAGES=$(git log --pretty=format:%B "refs/tags/${LAST_TAG}..HEAD" --)
 
-          if echo "$COMMIT_MESSAGES" | grep -q -E 'BREAKING CHANGE:' || \
-             echo "$COMMIT_MESSAGES" | grep -q -E '^(feat|fix|refactor|chore|docs|style|test)(\(.+\))?!:'; then
+          if grep -qE 'BREAKING CHANGE:|^(feat|fix|refactor|chore|docs|style|test)(\(.+\))?!:' <<< "$COMMIT_MESSAGES"; then
             BUMP="major"
-          elif echo "$COMMIT_MESSAGES" | grep -q -E '^feat(\(.+\))?:'; then
+          elif grep -qE '^feat(\(.+\))?:' <<< "$COMMIT_MESSAGES"; then
             BUMP="minor"
           else
             BUMP="patch"
@@ -138,14 +134,14 @@ jobs:
       env:
         NEW_TAG: ${{ steps.new-tag.outputs.tag }}
       run: |
-        pr_title="chore(release): release candidate v${NEW_TAG}"
         pr_body=$(git tag -l --format='%(contents)' "v${NEW_TAG}")
-        echo "pr_title=$pr_title" >> "$GITHUB_OUTPUT"
-        echo "base=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
         EOF=$(openssl rand -hex 16)
-        echo "pr_body<<$EOF" >> "$GITHUB_OUTPUT"
-        echo "$pr_body" >> "$GITHUB_OUTPUT"
-        echo "$EOF" >> "$GITHUB_OUTPUT"
+        {
+          echo "base=$GITHUB_REF_NAME"
+          echo "pr_body<<$EOF"
+          printf '%s\n' "$pr_body"
+          echo "$EOF"
+        } >> "$GITHUB_OUTPUT"
 
     - name: Create Pull Request
       uses: actions/github-script@450193c5abd4cdb17ba9f3ffcfe8f635c4bb6c2a

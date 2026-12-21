@@ -13,6 +13,8 @@ ACTIONS_DIR = REPO_ROOT / ".github" / "actions"
 ACTION_MANIFEST = "action.yml"
 SETUP_OPENSHIFT_ACTION = "setup-openshift"
 NEW_TAG_OUTPUT_EXPR = "${{ steps.new-tag.outputs.tag }}"
+RELEASE_WORKFLOW = WORKFLOWS_DIR / "release-tag-changelog.yml"
+TAG_STEP = "Determine Tag Version"
 CA_DATA_INPUT = "certificate_authority_data"
 STEPS_KEY = "steps"
 
@@ -21,10 +23,9 @@ UNTRUSTED_RUN_EXPR_RE = re.compile(
     r"\$\{\{\s*(?:inputs\.|github\.event\.inputs\.|github\.event\.release\.|steps\.[^}]+\.outputs\.)"
 )
 PINNED_ACTION_RE = re.compile(r"@[0-9a-f]{40}$")
-STATIC_GITHUB_ENV_HEREDOC_RE = re.compile(r"<<['\"]?EOF['\"]?.*GITHUB_ENV")
 
 HARDENED_WORKFLOWS = [
-    WORKFLOWS_DIR / "release-tag-changelog.yml",
+    RELEASE_WORKFLOW,
     WORKFLOWS_DIR / "terraform-keycloak.yml",
     WORKFLOWS_DIR / "terraform-sysdig.yml",
     WORKFLOWS_DIR / "dispatch-deploy.yml",
@@ -64,14 +65,14 @@ def find_step(steps: list[dict], name: str) -> dict:
     return next(step for step in steps if step.get("name") == name)
 
 
-def matches_bash_regex(value: str, pattern: str) -> bool:
+def run_bash(script: str, **env: str):
     bash_path = shutil.which("bash")
     assert bash_path is not None, "bash executable not found on PATH"
-    result = subprocess.run(
-        [bash_path, "-c", '[[ "$1" =~ $2 ]]', "_", value, pattern],
+    return subprocess.run(
+        [bash_path, "-e", "-c", script],
+        env=env,
         check=False,
     )
-    return result.returncode == 0
 
 
 @pytest.mark.parametrize("yaml_path", ALL_YAML_FILES, ids=lambda p: str(p.relative_to(REPO_ROOT)))
@@ -119,11 +120,11 @@ def test_no_expression_interpolation_in_hardened_scripts_and_runs(yaml_path: Pat
 
 
 def test_release_tag_changelog_uses_env_in_bash_and_github_script():
-    doc = load_yaml(WORKFLOWS_DIR / "release-tag-changelog.yml")
+    doc = load_yaml(RELEASE_WORKFLOW)
     steps = doc["jobs"]["tag-changelog"][STEPS_KEY]
     by_name = {step.get("name"): step for step in steps if step.get("name")}
 
-    determine = by_name["Determine Tag Version"]
+    determine = by_name[TAG_STEP]
     assert determine["env"]["INPUT_TAG"] == "${{ github.event.inputs.tag }}"
     assert '"$INPUT_TAG"' in determine["run"]
 
@@ -146,6 +147,19 @@ def test_release_tag_changelog_uses_env_in_bash_and_github_script():
     assert not EXPRESSION_RE.search(script)
 
 
+@pytest.mark.parametrize("tag", ["1.2.3", "1.2.3\n", "1.2.3\ntag=4.5.6", "extra\n1.2.3", "1x2x3"])
+def test_release_tag_writes_only_a_single_version(tmp_path: Path, tag: str):
+    steps = load_yaml(RELEASE_WORKFLOW)["jobs"]["tag-changelog"][STEPS_KEY]
+    output = tmp_path / "output"
+    result = run_bash(find_step(steps, TAG_STEP)["run"], INPUT_TAG=tag, GITHUB_OUTPUT=str(output))
+    if tag == "1.2.3":
+        assert result.returncode == 0
+        assert output.read_text() == "tag=1.2.3\n"
+    else:
+        assert result.returncode != 0
+        assert not output.exists()
+
+
 def test_dispatch_deploy_validates_image_tag_and_uses_env():
     doc = load_yaml(WORKFLOWS_DIR / "dispatch-deploy.yml")
     deploy_step = find_step(doc["jobs"]["deploy"][STEPS_KEY], "Deploy apps with Helm chart")
@@ -155,10 +169,6 @@ def test_dispatch_deploy_validates_image_tag_and_uses_env():
     run_script = deploy_step["run"]
     assert 'NAMESPACE="$TARGET_NAMESPACE"' in run_script
     assert 'IMAGE_TAG="$IMAGE_TAG"' in run_script
-
-    match = re.search(r"tag_pattern='([^']+)'", run_script)
-    assert match is not None, "Expected allowlist tag_pattern in dispatch-deploy.yml"
-    pattern = match.group(1)
 
     valid_tags = [
         "1.2.3",
@@ -178,37 +188,48 @@ def test_dispatch_deploy_validates_image_tag_and_uses_env():
         "latest",
     ]
 
-    for tag in valid_tags:
-        assert matches_bash_regex(tag, pattern), f"Expected valid imageTag to match allowlist: {tag!r}"
-
-    for tag in invalid_tags:
-        assert not matches_bash_regex(tag, pattern), f"Expected invalid imageTag to be rejected: {tag!r}"
+    for tag in valid_tags + invalid_tags:
+        result = run_bash("make() { :; }\n" + run_script, IMAGE_TAG=tag)
+        assert (result.returncode == 0) == (tag in valid_tags), tag
 
 
 @pytest.mark.parametrize("workflow_name", ["deploy-prod.yml", "deploy-test.yml"])
-def test_deploy_workflows_avoid_inline_expressions(workflow_name: str):
+def test_deploy_workflows_avoid_inline_expressions(workflow_name: str, tmp_path: Path):
     doc = load_yaml(WORKFLOWS_DIR / workflow_name)
     deploy_steps = doc["jobs"]["deploy"][STEPS_KEY]
     deploy_step = find_step(deploy_steps, "Deploy apps with Helm chart")
     assert "TARGET_NAMESPACE" in deploy_step["env"]
-    assert "RELEASE_TAG" in deploy_step["env"]
     assert 'NAMESPACE="$TARGET_NAMESPACE"' in deploy_step["run"]
-    assert 'IMAGE_TAG="${vtag#v}"' in deploy_step["run"]
+    if "set-tag" in doc["jobs"]:
+        assert deploy_step["env"]["IMAGE_TAG"] == "${{ needs.set-tag.outputs.image_tag }}"
+        assert 'IMAGE_TAG="$IMAGE_TAG"' in deploy_step["run"]
+        script = find_step(doc["jobs"]["set-tag"][STEPS_KEY], "Set IMAGE_TAG")["run"]
+    else:
+        assert deploy_step["env"]["RELEASE_TAG"] == "${{ github.event.release.tag_name }}"
+        script = (
+            'make() { echo "image_tag=${3#IMAGE_TAG=}" > "$GITHUB_OUTPUT"; }\nkubectl() { :; }\n' + deploy_step["run"]
+        )
+
+    output = tmp_path / "output"
+    for tag in ['v1.2.3"bad', "v1.2.3$bad", "v1.2.3\nextra"]:
+        assert run_bash(script, RELEASE_TAG=tag, GITHUB_OUTPUT=str(output)).returncode != 0
+        assert not output.exists()
+    assert run_bash(script, RELEASE_TAG="v1.2.3-rc.1", GITHUB_OUTPUT=str(output)).returncode == 0
+    assert output.read_text() == "image_tag=1.2.3-rc.1\n"
 
     notify_success = find_step(deploy_steps, "Notify MS Teams on Success")
     assert "github.event.release" not in str(notify_success.get("with", {}).get("data", ""))
     assert "github.ref_name" not in str(notify_success.get("with", {}).get("data", ""))
 
 
-def test_ms_teams_notification_uses_env_and_data_binary():
+def test_ms_teams_notification_sends_literal_payload():
     doc = load_yaml(ACTIONS_DIR / "ms-teams-notification" / ACTION_MANIFEST)
     steps = doc["runs"][STEPS_KEY]
     assert len(steps) == 1
     step = steps[0]
     assert step["env"]["WEBHOOK_URL"] == "${{ inputs.webhook-url }}"
     assert step["env"]["PAYLOAD_DATA"] == "${{ inputs.data }}"
-    assert '--data-binary "$PAYLOAD_DATA"' in step["run"]
-    assert '"$WEBHOOK_URL"' in step["run"]
+    assert '--data-raw "$PAYLOAD_DATA" -- "$WEBHOOK_URL"' in step["run"]
     assert not EXPRESSION_RE.search(step["run"])
 
 
@@ -225,11 +246,7 @@ def test_terraform_workflows_isolate_pr_validation_from_secrets(
     expected_secret_marker: str,
 ):
     path = WORKFLOWS_DIR / workflow_name
-    raw_text = path.read_text(encoding="utf-8")
     doc = load_yaml(path)
-
-    assert not STATIC_GITHUB_ENV_HEREDOC_RE.search(raw_text), f"{workflow_name} writes static <<EOF to GITHUB_ENV"
-    assert "openssl rand" in raw_text
 
     jobs = doc["jobs"]
     assert set(jobs.keys()) == {"validate", "apply"}
@@ -240,7 +257,7 @@ def test_terraform_workflows_isolate_pr_validation_from_secrets(
     assert "environment" not in validate_job
 
     validate_serialized = yaml.safe_dump(validate_job)
-    for forbidden in ("OPENSHIFT_TOKEN", "CLIENT_SECRET", "SYSDIG", SETUP_OPENSHIFT_ACTION):
+    for forbidden in ("secrets.", "OPENSHIFT_TOKEN", "CLIENT_SECRET", "SYSDIG", SETUP_OPENSHIFT_ACTION):
         assert forbidden not in validate_serialized, f"{workflow_name} validate job must not reference {forbidden}"
 
     validate_runs = "\n".join(s.get("run", "") for s in validate_job[STEPS_KEY])
@@ -263,8 +280,14 @@ def test_terraform_workflows_isolate_pr_validation_from_secrets(
     apply_runs = "\n".join(s.get("run", "") for s in apply_job[STEPS_KEY])
     assert "terraform fmt -check" in apply_runs
     assert "terraform init" in apply_runs
-    assert "terraform plan" in apply_runs
-    assert "terraform apply" in apply_runs
+    assert "GITHUB_ENV" not in apply_runs
+    plan = find_step(apply_job[STEPS_KEY], "Terraform Plan")
+    assert plan["run"] == "terraform plan -no-color -out=tfplan"
+    assert not plan.get("continue-on-error")
+    assert expected_secret_marker in str(plan["env"])
+    apply = find_step(apply_job[STEPS_KEY], "Terraform Apply")
+    assert apply["run"] == "terraform apply -auto-approve tfplan"
+    assert "env" not in apply
 
 
 def test_setup_openshift_enables_tls_verification_and_supports_custom_ca():
@@ -293,18 +316,20 @@ def test_setup_tools_pins_pnpm_and_custom_asdf_plugins():
     pnpm_step = next(s for s in steps if s.get("uses", "").startswith("pnpm/setup@"))
     assert PINNED_ACTION_RE.search(pnpm_step["uses"])
 
-    asdf_step = next(s for s in steps if "egose/actions/asdf-tools@" in s.get("uses", ""))
-    assert PINNED_ACTION_RE.search(asdf_step["uses"])
-    assert "plugins" not in asdf_step.get("with", {})
-
+    cache_step = next(s for s in steps if s.get("with", {}).get("path") == "~/.asdf")
     pin_step = find_step(steps, "Pin custom asdf plugins")
+    install_step = find_step(steps, "Install asdf tools")
+    assert steps.index(cache_step) < steps.index(pin_step) < steps.index(install_step)
+    assert not any("egose/actions/asdf-tools@" in s.get("uses", "") for s in steps)
+    assert 'asdf install "$tool" "$version"' in install_step["run"]
     pin_run = pin_step["run"]
     assert re.search(
         r"pin_plugin\s+sonarscanner\s+https://github\.com/virtualstaticvoid/asdf-sonarscanner\.git\s+[0-9a-f]{40}",
         pin_run,
     )
+    assert "for plugin in database-tools mongodb-database-tools" in pin_run
     assert re.search(
-        r"pin_plugin\s+database-tools\s+https://github\.com/egose/asdf-database-tools\.git\s+[0-9a-f]{40}",
+        r'pin_plugin\s+"\$plugin"\s+https://github\.com/egose/asdf-database-tools\.git\s+[0-9a-f]{40}',
         pin_run,
     )
 

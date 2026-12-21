@@ -83,19 +83,9 @@ jobs:
         TF_VAR_dev_client_secret: ${{ secrets.DEV_CLIENT_SECRET }}
         TF_VAR_test_client_secret: ${{ secrets.TEST_CLIENT_SECRET }}
         TF_VAR_prod_client_secret: ${{ secrets.PROD_CLIENT_SECRET }}
-      run: |
-        PLAN_OUTPUT=$(terraform plan -no-color -out=tfplan)
-        echo "${PLAN_OUTPUT}"
-        EOF=$(openssl rand -hex 16)
-        echo "PLAN<<$EOF" >> "$GITHUB_ENV"
-        echo "${PLAN_OUTPUT}" >> "$GITHUB_ENV"
-        echo "$EOF" >> "$GITHUB_ENV"
+      run: terraform plan -no-color -out=tfplan
       working-directory: ./terraform/keycloak
 
     - name: Terraform Apply
-      env:
-        TF_VAR_dev_client_secret: ${{ secrets.DEV_CLIENT_SECRET }}
-        TF_VAR_test_client_secret: ${{ secrets.TEST_CLIENT_SECRET }}
-        TF_VAR_prod_client_secret: ${{ secrets.PROD_CLIENT_SECRET }}
       run: terraform apply -auto-approve tfplan
       working-directory: ./terraform/keycloak

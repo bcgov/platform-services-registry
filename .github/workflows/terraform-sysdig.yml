@@ -81,17 +81,9 @@ jobs:
       id: plan
       env:
         TF_VAR_silver_101ed4_team_sysdig_monitor_api_token: ${{ secrets.SILVER_101ED4_TEAM_SYSDIG_MONITOR_API_TOKEN }}
-      run: |
-        PLAN_OUTPUT=$(terraform plan -no-color -out=tfplan)
-        echo "${PLAN_OUTPUT}"
-        EOF=$(openssl rand -hex 16)
-        echo "PLAN<<$EOF" >> "$GITHUB_ENV"
-        echo "${PLAN_OUTPUT}" >> "$GITHUB_ENV"
-        echo "$EOF" >> "$GITHUB_ENV"
+      run: terraform plan -no-color -out=tfplan
       working-directory: ./terraform/sysdig
 
     - name: Terraform Apply
-      env:
-        TF_VAR_silver_101ed4_team_sysdig_monitor_api_token: ${{ secrets.SILVER_101ED4_TEAM_SYSDIG_MONITOR_API_TOKEN }}
       run: terraform apply -auto-approve tfplan
       working-directory: ./terraform/sysdig

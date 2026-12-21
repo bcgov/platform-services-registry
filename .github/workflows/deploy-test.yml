@@ -7,7 +7,6 @@ on:
 
 env:
   GITHUB_REGISTRY: ghcr.io
-  IMAGE_TAG: ${{ github.ref_name}}
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -26,9 +25,17 @@ jobs:
     steps:
     - name: Set IMAGE_TAG
       id: set-image-tag
-      run: echo "image_tag=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+      env:
+        RELEASE_TAG: ${{ github.ref_name }}
+      run: |
+        if [[ ! "$RELEASE_TAG" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+          echo "Error: invalid release tag" >&2
+          exit 1
+        fi
+        echo "image_tag=${RELEASE_TAG#v}" >> "$GITHUB_OUTPUT"
 
   build-push-app:
+    needs: set-tag
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
@@ -55,6 +62,7 @@ jobs:
           type=semver,pattern={{major}}
 
   build-push-pre-prisma:
+    needs: set-tag
     runs-on: ubuntu-26.04
     timeout-minutes: 10
 
@@ -80,6 +88,7 @@ jobs:
           type=semver,pattern={{major}}
 
   build-push-pre-data-migrations:
+    needs: set-tag
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
@@ -104,6 +113,7 @@ jobs:
           type=semver,pattern={{major}}
 
   build-push-email:
+    needs: set-tag
     runs-on: ubuntu-26.04
     timeout-minutes: 10
 
@@ -157,10 +167,9 @@ jobs:
     - name: Deploy apps with Helm chart
       env:
         TARGET_NAMESPACE: ${{ vars.OPENSHIFT_NAMESPACE }}
-        RELEASE_TAG: ${{ env.IMAGE_TAG }}
+        IMAGE_TAG: ${{ needs.set-tag.outputs.image_tag }}
       run: |
-        vtag="$RELEASE_TAG"
-        make upgrade NAMESPACE="$TARGET_NAMESPACE" IMAGE_TAG="${vtag#v}"
+        make upgrade NAMESPACE="$TARGET_NAMESPACE" IMAGE_TAG="$IMAGE_TAG"
         kubectl rollout status deployment/pltsvc-app
       working-directory: ./helm/main
 
@@ -174,10 +183,7 @@ jobs:
           title: "🚀 Deployment to Test was successful",
           body: ("Read the changes here [" + $tag + "](https://github.com/bcgov/platform-services-registry/blob/main/CHANGELOG.md#" + $tag + ")")
         }')
-        EOF=$(openssl rand -hex 16)
-        echo "payload<<$EOF" >> "$GITHUB_OUTPUT"
-        echo "$payload" >> "$GITHUB_OUTPUT"
-        echo "$EOF" >> "$GITHUB_OUTPUT"
+        printf 'payload=%s\n' "$payload" >> "$GITHUB_OUTPUT"
 
     - name: Notify MS Teams on Success
       if: success()
