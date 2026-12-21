@@ -167,7 +167,7 @@ describe('AWS Roles Helpers & MS Graph getUser', () => {
           id: 'ms-user-1',
           onPremisesSamAccountName: 'ALICE',
           userPrincipalName: 'alice.upn@gov.bc.ca',
-          [BCGOV_GUID_EXTENSION]: 'ABCDEF123456',
+          [BCGOV_GUID_EXTENSION]: 'ABCDEF123456', // pragma: allowlist secret
           mail: 'alice.verified@gov.bc.ca',
           displayName: 'Smith, Alice CITZ:EX',
           givenName: 'Alice',
@@ -247,7 +247,7 @@ describe('AWS Roles Helpers & MS Graph getUser', () => {
           id: 'ms-user-2',
           onPremisesSamAccountName: 'BOB',
           userPrincipalName: 'bob+ext#EXT#@gov.bc.ca',
-          [BCGOV_GUID_EXTENSION]: '123456ABCDEF',
+          [BCGOV_GUID_EXTENSION]: '123456ABCDEF', // pragma: allowlist secret
           mail: 'bob@gov.bc.ca',
           displayName: 'Jones, Bob CITZ:EX',
           givenName: 'Bob',
