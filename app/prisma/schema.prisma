@@ -1022,6 +1022,9 @@ model PublicCloudCentralCostRateCard {
   createdAt                   DateTime          @default(now())
   supersedesId                String?           @db.ObjectId
 
+  /// One successor per version (and one first version per year), so two
+  /// overlapping saves cannot both succeed.
+  @@unique([fiscalYearStart, supersedesId])
   @@index([fiscalYearStart, createdAt])
 }
 
@@ -1047,6 +1050,9 @@ model PublicCloudProductCentralCostSize {
   createdAt       DateTime              @default(now())
   supersedesId    String?               @db.ObjectId
 
+  /// One successor per size row (and one first row per project and year), so
+  /// a sizing run and an override cannot both build on the same size.
+  @@unique([licencePlate, fiscalYearStart, supersedesId])
   @@index([fiscalYearStart, createdAt])
   @@index([licencePlate, fiscalYearStart, createdAt])
 }

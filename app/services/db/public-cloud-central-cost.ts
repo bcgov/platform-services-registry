@@ -23,6 +23,7 @@ import { formatFiscalYearLabel, getFiscalYearStartYear } from '@/components/publ
 import { isFinanceProvider } from '@/constants/public-cloud';
 import prisma from '@/core/prisma';
 import {
+  Prisma,
   ProjectStatus,
   Provider,
   type PublicCloudCentralCostRateCard,
@@ -42,6 +43,24 @@ export class CentralCostError extends Error {
   ) {
     super(message);
     this.name = 'CentralCostError';
+  }
+}
+
+/**
+ * The unique (…, supersedesId) indexes allow one successor per record. A
+ * duplicate key (or a transaction write conflict) means another write built on
+ * the same version first.
+ */
+function isConcurrentWrite(error: unknown) {
+  return error instanceof Prisma.PrismaClientKnownRequestError && ['P2002', 'P2034'].includes(error.code);
+}
+
+async function appendOrConflict<T>(write: () => Promise<T>, message: string): Promise<T> {
+  try {
+    return await write();
+  } catch (error) {
+    if (isConcurrentWrite(error)) throw new CentralCostError(message, 'conflict');
+    throw error;
   }
 }
 
@@ -105,33 +124,36 @@ export async function createRateCardVersion(input: RateCardInput, actor: string)
   const issues = validateRateCardValues(input);
   if (issues.length) throw new CentralCostError(issues.join(' '), 'invalid');
 
+  const conflictMessage = `The ${formatFiscalYearLabel(
+    input.fiscalYearStart,
+  )} rate card changed since you opened it. Reload and try again.`;
   const current = await getCurrentRateCard(input.fiscalYearStart);
   if ((current?.id ?? null) !== (input.supersedesId ?? null)) {
-    throw new CentralCostError(
-      `The ${formatFiscalYearLabel(
-        input.fiscalYearStart,
-      )} rate card changed since you opened it. Reload and try again.`,
-      'conflict',
-    );
+    throw new CentralCostError(conflictMessage, 'conflict');
   }
 
-  const row = await prisma.publicCloudCentralCostRateCard.create({
-    data: {
-      fiscalYearStart: input.fiscalYearStart,
-      annualCentralCostCad: input.annualCentralCostCad,
-      recoveredOutsideRegistryCad: input.recoveredOutsideRegistryCad,
-      lowerBoundM: input.lowerBoundM,
-      lowerBoundL: input.lowerBoundL,
-      lowerBoundXL: input.lowerBoundXL,
-      rates: input.rates.map((rate) => ({
-        providerGroup: rate.providerGroup,
-        size: rate.size,
-        monthlyCad: rate.monthlyCad,
-      })),
-      createdBy: actor,
-      supersedesId: current?.id ?? null,
-    },
-  });
+  // The unique index refuses a second save built on the same version.
+  const row = await appendOrConflict(
+    () =>
+      prisma.publicCloudCentralCostRateCard.create({
+        data: {
+          fiscalYearStart: input.fiscalYearStart,
+          annualCentralCostCad: input.annualCentralCostCad,
+          recoveredOutsideRegistryCad: input.recoveredOutsideRegistryCad,
+          lowerBoundM: input.lowerBoundM,
+          lowerBoundL: input.lowerBoundL,
+          lowerBoundXL: input.lowerBoundXL,
+          rates: input.rates.map((rate) => ({
+            providerGroup: rate.providerGroup,
+            size: rate.size,
+            monthlyCad: rate.monthlyCad,
+          })),
+          createdBy: actor,
+          supersedesId: current?.id ?? null,
+        },
+      }),
+    conflictMessage,
+  );
   return toRateCardDto(row);
 }
 
@@ -254,7 +276,17 @@ export async function runSizing(input: { fiscalYearStart: number; licencePlate?:
     };
   });
 
-  if (data.length) await prisma.publicCloudProductCentralCostSize.createMany({ data });
+  // All or nothing: if an override (or another run) wrote a size after this
+  // run read the current sizes, the whole run is refused rather than
+  // replacing that newer size.
+  if (data.length) {
+    await appendOrConflict(
+      () => prisma.$transaction([prisma.publicCloudProductCentralCostSize.createMany({ data })]),
+      `Project sizes for ${formatFiscalYearLabel(
+        input.fiscalYearStart,
+      )} changed while sizing was running. Run sizing again.`,
+    );
+  }
   return {
     sizingRunId,
     fiscalYearStart: input.fiscalYearStart,
@@ -293,19 +325,23 @@ export async function setSizeOverride(input: {
       throw new CentralCostError(`${input.licencePlate} has no size override to remove.`, 'invalid');
     }
     const decision = decideOverrideRemoval(prior);
-    return prisma.publicCloudProductCentralCostSize.create({
-      data: {
-        ...pickInputs(prior),
-        licencePlate: prior.licencePlate,
-        fiscalYearStart: prior.fiscalYearStart,
-        ...decision,
-        // Keep why the override was removed with the record.
-        overrideReason: `Override removed: ${reason}`,
-        createdBy: input.actor,
-        createdAt: now,
-        supersedesId: prior.id,
-      },
-    });
+    return appendOrConflict(
+      () =>
+        prisma.publicCloudProductCentralCostSize.create({
+          data: {
+            ...pickInputs(prior),
+            licencePlate: prior.licencePlate,
+            fiscalYearStart: prior.fiscalYearStart,
+            ...decision,
+            // Keep why the override was removed with the record.
+            overrideReason: `Override removed: ${reason}`,
+            createdBy: input.actor,
+            createdAt: now,
+            supersedesId: prior.id,
+          },
+        }),
+      `The size of ${input.licencePlate} changed since you opened it. Reload and try again.`,
+    );
   }
 
   let base = prior ? { ...pickInputs(prior), computedSize: prior.computedSize } : null;
@@ -330,17 +366,21 @@ export async function setSizeOverride(input: {
   }
 
   const decision = decideSizeOverride(base.computedSize, input.size, reason);
-  return prisma.publicCloudProductCentralCostSize.create({
-    data: {
-      ...base,
-      licencePlate: product.licencePlate,
-      fiscalYearStart: input.fiscalYearStart,
-      ...decision,
-      createdBy: input.actor,
-      createdAt: now,
-      supersedesId: prior?.id ?? null,
-    },
-  });
+  return appendOrConflict(
+    () =>
+      prisma.publicCloudProductCentralCostSize.create({
+        data: {
+          ...base,
+          licencePlate: product.licencePlate,
+          fiscalYearStart: input.fiscalYearStart,
+          ...decision,
+          createdBy: input.actor,
+          createdAt: now,
+          supersedesId: prior?.id ?? null,
+        },
+      }),
+    `The size of ${input.licencePlate} changed since you opened it. Reload and try again.`,
+  );
 }
 
 function pickInputs(row: {

@@ -24,7 +24,8 @@ export default function PublicCloudCentralCostSection({ licencePlate }: Readonly
   const canViewForecast = Boolean(productSnap.currentProduct?._permissions.viewForecast);
 
   const { data, isLoading, isError, error, refetch } = useQuery({
-    queryKey: ['product-central-cost', licencePlate],
+    // Nested under the forecast key: saving the forecast refreshes TCO and the estimated size.
+    queryKey: ['forecast', licencePlate, 'central-cost'],
     queryFn: () => getProductCentralCost(licencePlate),
     enabled: !!licencePlate && canViewForecast,
     retry: 1,
