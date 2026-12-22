@@ -271,7 +271,8 @@ export function summarizeByProviderAndSize(rows: readonly SummaryRowInput[]) {
   const totalMonthlyCad = summary.reduce((sum, r) => sum + r.monthlyCad, 0);
   return {
     rows: summary,
-    totalProjects: summary.reduce((sum, r) => sum + r.projectCount, 0),
+    // Every row given, including projects with no size yet (no rate card).
+    totalProjects: rows.length,
     totalMonthlyCad,
     totalAnnualCad: totalMonthlyCad * 12,
   };

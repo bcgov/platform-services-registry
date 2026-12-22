@@ -106,7 +106,8 @@ export function buildCentralCostCsv(report: CentralCostReport, filters: CentralC
     ['Totals'],
     ...totalsRows(report),
   ];
-  return stringify(records);
+  // Project names are user-entered; keep a leading = + - @ as text, not a formula.
+  return stringify(records, { escape_formulas: true });
 }
 
 function addNoticeRows(sheet: ExcelJS.Worksheet, rows: Array<Array<string | number>>) {

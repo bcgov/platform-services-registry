@@ -22,6 +22,12 @@ import {
   postCentralCostRateCard,
   postCentralCostSizing,
 } from '@/services/api-test/public-cloud/central-cost';
+import {
+  createRateCardVersion,
+  getCurrentRateCard,
+  runSizing,
+  setSizeOverride,
+} from '@/services/db/public-cloud-central-cost';
 
 // Illustrative amounts only (public repository).
 const FY = getFiscalYearStartYear(new Date());
@@ -370,5 +376,63 @@ describe('Public Cloud central cost', () => {
     const xlsx = await getCentralCostExport({ fiscalYear: FY, format: 'xlsx' });
     expect(xlsx.status).toBe(200);
     expect(xlsx.headers.get('Content-Type')).toContain('spreadsheetml');
+  });
+
+  it('keeps a project name that looks like a formula as text in the CSV', async () => {
+    const product = await createProduct(Provider.AWS_LZA, { name: '=1+1 formula name' });
+    await mockSessionByRole(GlobalRole.Billingreader);
+    const csv = await (await getCentralCostExport({ fiscalYear: FY, format: 'csv' })).text();
+    const line = csv.split('\n').find((l) => l.includes(product.licencePlate));
+    expect(line).toContain("'=1+1 formula name");
+    expect(line).not.toMatch(/,=1\+1/);
+  });
+
+  it('refuses the second of two overlapping rate card saves', async () => {
+    const current = await getCurrentRateCard(FY);
+    const body = rateCardBody({ supersedesId: current!.id }) as any;
+    const results = await Promise.allSettled([
+      createRateCardVersion(body, 'editor-one@example.com'),
+      createRateCardVersion(body, 'editor-two@example.com'),
+    ]);
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    const refused = results.find((r) => r.status === 'rejected') as PromiseRejectedResult;
+    expect(refused.reason.kind).toBe('conflict');
+
+    const history = await prisma.publicCloudCentralCostRateCard.findMany({ where: { supersedesId: current!.id } });
+    expect(history).toHaveLength(1);
+  });
+
+  it('never lets a sizing run silently replace an override written at the same time', async () => {
+    const plate = plates.lzaXL;
+    const results = await Promise.allSettled([
+      runSizing({ fiscalYearStart: FY, actor: 'sizing@example.com' }),
+      setSizeOverride({
+        fiscalYearStart: FY,
+        licencePlate: plate,
+        size: 'S',
+        reason: 'Race test',
+        actor: 'admin@example.com',
+      }),
+    ]);
+    for (const result of results) {
+      if (result.status === 'rejected') expect(result.reason.kind).toBe('conflict');
+    }
+
+    const latest = await prisma.publicCloudProductCentralCostSize.findFirstOrThrow({
+      where: { fiscalYearStart: FY, licencePlate: plate },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    });
+    // Either the override was saved and is still the current size, or its caller was told it failed.
+    if (results[1].status === 'fulfilled') {
+      expect(latest.source).toBe('OVERRIDE');
+      expect(latest.size).toBe('S');
+    }
+
+    // The database refuses a second successor to the same size row.
+    const { id, ...copy } = latest;
+    await prisma.publicCloudProductCentralCostSize.create({ data: { ...copy, supersedesId: id } });
+    await expect(
+      prisma.publicCloudProductCentralCostSize.create({ data: { ...copy, supersedesId: id } }),
+    ).rejects.toMatchObject({ code: 'P2002' });
   });
 });

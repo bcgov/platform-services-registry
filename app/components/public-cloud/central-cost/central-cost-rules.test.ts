@@ -234,6 +234,16 @@ describe('central cost rules: edge cases E1 to E11', () => {
     });
   });
 
+  it('counts projects that have no size yet (no rate card) as active projects', () => {
+    const summary = summarizeByProviderAndSize([
+      { providerGroup: 'AWS', size: null, monthlyCentralCostCad: null },
+      { providerGroup: 'AZURE', size: null, monthlyCentralCostCad: null },
+    ]);
+    expect(summary.totalProjects).toBe(2);
+    expect(summary.rows.every((r) => r.projectCount === 0)).toBe(true);
+    expect(summary.totalMonthlyCad).toBe(0);
+  });
+
   it('E11: an override survives a re-run; only the computed size changes', () => {
     const override = decideSizeOverride('L', 'M', 'Borderline');
     const rerun = decideSizeAfterRun(override, 'XL');
