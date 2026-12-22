@@ -21,27 +21,30 @@ export type ProductCentralCost = NonNullable<Awaited<ReturnType<typeof getProduc
 export type SizeHistoryEntry = Awaited<ReturnType<typeof listSizeHistory>>[number];
 
 export async function getCentralCostReport(fiscalYear: number): Promise<CentralCostReport> {
-  return centralCostInstance.get('', { params: { fiscalYear } }).then((res) => res.data);
+  const res = await centralCostInstance.get('', { params: { fiscalYear } });
+  return res.data;
 }
 
 export async function getCentralCostRateCards(
   fiscalYear: number,
 ): Promise<{ fiscalYearStart: number; current: RateCardDto | null; history: RateCardDto[] | null }> {
-  return centralCostInstance.get('/rate-cards', { params: { fiscalYear } }).then((res) => res.data);
+  const res = await centralCostInstance.get('/rate-cards', { params: { fiscalYear } });
+  return res.data;
 }
 
 export async function saveCentralCostRateCard(body: CentralCostRateCardBody): Promise<RateCardDto> {
-  return centralCostInstance.post('/rate-cards', body).then((res) => res.data);
+  const res = await centralCostInstance.post('/rate-cards', body);
+  return res.data;
 }
 
 export async function getCentralCostEstimateRateCard(): Promise<EstimateRateCard> {
-  return centralCostInstance.get('/rate-cards/current').then((res) => res.data);
+  const res = await centralCostInstance.get('/rate-cards/current');
+  return res.data;
 }
 
 export async function runCentralCostSizing(body: { fiscalYearStart: number; licencePlate?: string }) {
-  return centralCostInstance
-    .post('/sizing', body)
-    .then((res) => res.data as { sizingRunId: string; projectCount: number; overridesKept: number });
+  const res = await centralCostInstance.post('/sizing', body);
+  return res.data as { sizingRunId: string; projectCount: number; overridesKept: number };
 }
 
 export async function setCentralCostOverride(body: {
@@ -50,14 +53,16 @@ export async function setCentralCostOverride(body: {
   size: CentralCostSize | null;
   reason: string;
 }) {
-  return centralCostInstance.post('/overrides', body).then((res) => res.data);
+  const res = await centralCostInstance.post('/overrides', body);
+  return res.data;
 }
 
 export async function getCentralCostSizeHistory(
   fiscalYear: number,
   licencePlate: string,
 ): Promise<{ history: SizeHistoryEntry[] }> {
-  return centralCostInstance.get(`/history/${licencePlate}`, { params: { fiscalYear } }).then((res) => res.data);
+  const res = await centralCostInstance.get(`/history/${licencePlate}`, { params: { fiscalYear } });
+  return res.data;
 }
 
 export async function downloadCentralCostExport(
@@ -68,5 +73,6 @@ export async function downloadCentralCostExport(
 }
 
 export async function getProductCentralCost(licencePlate: string): Promise<ProductCentralCost> {
-  return parentInstance.get(`/products/${licencePlate}/central-cost`).then((res) => res.data);
+  const res = await parentInstance.get(`/products/${licencePlate}/central-cost`);
+  return res.data;
 }

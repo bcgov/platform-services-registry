@@ -317,11 +317,9 @@ export function decideOverrideRemoval(previous: StoredSizeDecision): StoredSizeD
   };
 }
 
-export type RateCardValidationIssue = string;
-
 /** Bounds must increase and every provider group needs a non-negative rate for every size. */
 export function validateRateCardValues(values: Omit<CentralCostRateCardValues, 'fiscalYearStart'>) {
-  const issues: RateCardValidationIssue[] = [];
+  const issues: string[] = [];
   const { lowerBoundM, lowerBoundL, lowerBoundXL } = values;
   if (!(lowerBoundM > 0 && lowerBoundM < lowerBoundL && lowerBoundL < lowerBoundXL)) {
     issues.push('Size bounds must increase: 0 < M < L < XL.');
@@ -333,7 +331,7 @@ export function validateRateCardValues(values: Omit<CentralCostRateCardValues, '
       const matches = values.rates.filter((r) => r.providerGroup === providerGroup && r.size === size);
       if (matches.length !== 1) {
         issues.push(`Exactly one ${PROVIDER_GROUP_LABELS[providerGroup]} ${size} rate is required.`);
-      } else if (!(matches[0].monthlyCad >= 0)) {
+      } else if (Number.isNaN(matches[0].monthlyCad) || matches[0].monthlyCad < 0) {
         issues.push(`${PROVIDER_GROUP_LABELS[providerGroup]} ${size} rate cannot be negative.`);
       }
     }

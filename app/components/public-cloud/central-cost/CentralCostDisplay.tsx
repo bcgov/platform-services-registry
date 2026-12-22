@@ -69,7 +69,8 @@ export function sizeSourceSentence(input: {
 }) {
   if (input.source === 'OVERRIDE') return `Size set by admin: ${input.overrideReason ?? 'no reason recorded'}`;
   if (input.source === 'SIZING_RUN') {
-    return `Sized for ${input.fiscalYearLabel}${input.sizedAt ? ` on ${formatShortDate(input.sizedAt)}` : ''}`;
+    const sizedOn = input.sizedAt ? ` on ${formatShortDate(input.sizedAt)}` : '';
+    return `Sized for ${input.fiscalYearLabel}${sizedOn}`;
   }
   return 'Estimated, not yet sized';
 }
