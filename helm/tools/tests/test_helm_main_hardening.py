@@ -567,3 +567,71 @@ class TestMainNetworkPolicies:
         assert len(cross_ns_peers) == 1
         assert _is_tools_namespace_peer(cross_ns_peers[0])
         assert cross_ns_peers[0]["podSelector"] == {"matchLabels": {"tier": "airflow"}}
+
+
+# Settings an earlier release saved from the pre-hardening values files. `--reset-then-reuse-values`
+# re-applies these on `make upgrade-db`, so the current values files must be passed to override them.
+LEGACY_RELEASE_VALUES = {
+    "global": {"serviceAccountName": VAULT_SA},
+    "mailpit": {"enabled": True, "route": {"enabled": True}},
+    "ches-mock": {"enabled": True},
+}
+
+
+def _upgrade_db_recipe() -> str:
+    lines = (HELM_MAIN_DIR / "Makefile").read_text(encoding="utf-8").splitlines()
+    start = lines.index("upgrade-db:") + 1
+    recipe: list[str] = []
+    for line in lines[start:]:
+        if not line.startswith("\t"):
+            break
+        recipe.append(line.strip().rstrip("\\").strip())
+    return " ".join(recipe)
+
+
+class TestUpgradeDbReusedValues:
+    def test_upgrade_db_reapplies_current_values_files(self) -> None:
+        recipe = _upgrade_db_recipe()
+        assert "--reset-then-reuse-values" in recipe
+        assert "--reuse-values" not in recipe.replace("--reset-then-reuse-values", "")
+        values_flag = "-f values.yaml"
+        env_flag = '-f "values-${NAMESPACE}.yaml"'
+        assert values_flag in recipe
+        assert env_flag in recipe
+        assert recipe.index(values_flag) < recipe.index(env_flag)
+
+    def test_legacy_release_values_reenable_mailpit_without_current_files(
+        self, prepared_main_dir: Path, tmp_path: Path
+    ) -> None:
+        legacy = tmp_path / "legacy-release-values.yaml"
+        legacy.write_text(yaml.safe_dump(LEGACY_RELEASE_VALUES), encoding="utf-8")
+        docs = _render_helm("pltsvc", prepared_main_dir, "101ed4-test", [legacy])
+        kinds_and_names = {(d.get("kind"), d.get("metadata", {}).get("name")) for d in docs}
+        assert ("Route", MAILPIT_NAME) in kinds_and_names
+
+    @pytest.mark.parametrize("env", MAIN_ENVS)
+    def test_current_values_files_override_legacy_release_values(
+        self, prepared_main_dir: Path, tmp_path: Path, env: str
+    ) -> None:
+        legacy = tmp_path / "legacy-release-values.yaml"
+        legacy.write_text(yaml.safe_dump(LEGACY_RELEASE_VALUES), encoding="utf-8")
+        docs = _render_helm(
+            "pltsvc",
+            prepared_main_dir,
+            f"101ed4-{env}",
+            [legacy, prepared_main_dir / VALUES_YAML, prepared_main_dir / f"values-101ed4-{env}.yaml"],
+            extra_args=[*UPGRADE_ARGS, "--set", "app.migration.enabled=false"],
+        )
+        kinds_and_names = {(d.get("kind"), d.get("metadata", {}).get("name")) for d in docs}
+        assert ("Route", MAILPIT_NAME) not in kinds_and_names
+        assert (MAILPIT_NAME, 8025) not in _openshift_routed_targets(docs)
+        if env != "dev":
+            names = {d.get("metadata", {}).get("name", "") for d in docs}
+            assert not any("mailpit" in n or "ches-mock" in n for n in names), f"mock services rendered in {env}"
+        for doc in docs:
+            if doc["kind"] not in ("Deployment", "StatefulSet", "Job"):
+                continue
+            name = doc["metadata"]["name"]
+            if name in (APP_NAME, BACKUP_DEPLOY_NAME, PRE_BACKUP_JOB_NAME, NATS_PROVISION_NAME):
+                continue
+            assert _pod_spec(doc).get("serviceAccountName") != VAULT_SA, f"{name} in {env} must not use {VAULT_SA}"
