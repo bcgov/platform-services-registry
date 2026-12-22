@@ -1,3 +1,4 @@
+import { GlobalRole } from '@/constants';
 import createApiHandler from '@/core/api-handler';
 import { OkResponse } from '@/core/responses';
 import { validateChesServiceAccountCredentials } from './validations/ches-service-account-credentials';
@@ -8,7 +9,10 @@ import { validateKubernetisDeletionCheckTokens } from './validations/kubernetis-
 import { validateKubernetisMetricsReaderTokens } from './validations/kubernetis-metrics-reader-tokens';
 import { validateMsGraphServiceAccountCertificateOrSecret } from './validations/ms-graph-service-account-certificate-or-secret';
 
-export const GET = createApiHandler({})(async () => {
+export const GET = createApiHandler({
+  roles: [GlobalRole.Admin, GlobalRole.ServiceAccount],
+  useServiceAccount: true,
+})(async () => {
   const [
     keycloakServiceAccountCredentials,
     keycloakUserLoginCredentials,

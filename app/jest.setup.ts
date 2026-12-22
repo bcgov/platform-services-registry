@@ -33,7 +33,7 @@ jest.mock('@/services/ches/core', () => ({
 
 jest.mock('@/utils/node', () => ({
   ...jest.requireActual('@/utils/node'),
-  parseKeycloakJwtTokenSafe: jest.fn(async () => SERVICE_ACCOUNT_DATA.jwtData),
+  verifyKeycloakJwtTokenSafe: jest.fn(async () => SERVICE_ACCOUNT_DATA.jwtData),
 }));
 
 jest.mock('@/services/ches/private-cloud', () => ({

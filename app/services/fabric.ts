@@ -33,20 +33,17 @@ export function isFabricConfigured() {
   return Boolean(FABRIC_TENANT_ID && FABRIC_CLIENT_ID && FABRIC_CLIENT_SECRET && FABRIC_WORKSPACE_ID);
 }
 
-// Axios errors carry request config (bearer token, client secret), so only surface the status and response body.
+// Both request configs and upstream error messages can contain credentials.
 function toFabricError(error: unknown, action: string) {
-  if (isAxiosError(error)) {
-    const detail = error.response ? `${error.response.status} ${JSON.stringify(error.response.data)}` : error.code;
-    return new Error(`Fabric ${action} failed: ${detail}`);
-  }
-
-  return new Error(`Fabric ${action} failed: ${error instanceof Error ? error.message : String(error)}`);
+  const status = isAxiosError(error) ? error.response?.status : undefined;
+  const statusSuffix = typeof status === 'number' ? `: ${status}` : '';
+  return new Error(`Fabric ${action} failed${statusSuffix}`);
 }
 
 let cachedToken: { token: string; expiresAt: number } | null = null;
 let pendingTokenRequest: Promise<string> | null = null;
 
-async function requestAccessToken() {
+async function fetchFreshAccessToken() {
   let token: string | undefined;
   try {
     token = await getClientCredentialsToken(
@@ -63,6 +60,11 @@ async function requestAccessToken() {
     throw new Error('Fabric access token request failed: no token returned');
   }
 
+  return token;
+}
+
+async function requestAccessToken() {
+  const token = await fetchFreshAccessToken();
   const decoded = jwt.decode(token) as { exp?: number } | null;
   cachedToken = { token, expiresAt: decoded?.exp ? decoded.exp * 1000 : Date.now() + TOKEN_RENEWAL_MARGIN_MS * 2 };
 
@@ -88,7 +90,9 @@ const instance = axios.create({
 });
 
 instance.interceptors.request.use(async (config) => {
-  config.headers.Authorization = `Bearer ${await getAccessToken()}`;
+  if (!config.headers.has('Authorization')) {
+    config.headers.Authorization = `Bearer ${await getAccessToken()}`;
+  }
   return config;
 });
 
@@ -115,12 +119,23 @@ function getReport(workspaceId: string, reportId: string) {
 }
 
 // Health check for /api/token-check: requests a fresh access token and looks up each report directly, bypassing
-// the caches, so an expired secret or lost workspace access is caught immediately. Throws on failure.
+// the caches without invalidating the shared live token cache, so an expired secret or lost workspace access is
+// caught immediately without disrupting concurrent requests. Throws on failure.
 export async function validateFabricReportAccess(reportIds: string[]) {
   if (!isFabricConfigured() || reportIds.length === 0 || reportIds.some((reportId) => !reportId)) return false;
 
-  cachedToken = null;
-  await Promise.all(reportIds.map((reportId) => instance.get(`/groups/${FABRIC_WORKSPACE_ID}/reports/${reportId}`)));
+  const freshToken = await fetchFreshAccessToken();
+  await Promise.all(
+    reportIds.map((reportId) =>
+      instance
+        .get(`/groups/${FABRIC_WORKSPACE_ID}/reports/${reportId}`, {
+          headers: { Authorization: `Bearer ${freshToken}` },
+        })
+        .catch((error) => {
+          throw toFabricError(error, 'report lookup');
+        }),
+    ),
+  );
 
   return true;
 }

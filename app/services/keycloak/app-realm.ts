@@ -59,6 +59,8 @@ export async function findUser(userId: string, kcAdminClient?: KcAdminClient) {
     userProfileMetadata: true,
   });
 
+  if (!user) return null;
+
   const authClient = await findClient(AUTH_RESOURCE, kcAdminClient);
   if (!authClient?.id) return null;
 
