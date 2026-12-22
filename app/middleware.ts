@@ -7,7 +7,6 @@ export function middleware(request: NextRequest) {
 
   if (SECURE_HEADERS !== 'true') {
     return NextResponse.next({
-      headers: requestHeaders,
       request: {
         headers: requestHeaders,
       },
@@ -47,7 +46,6 @@ export function middleware(request: NextRequest) {
   requestHeaders.set('content-security-policy', cspHeaderValue);
 
   const response = NextResponse.next({
-    headers: requestHeaders,
     request: {
       headers: requestHeaders,
     },
