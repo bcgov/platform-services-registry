@@ -19,7 +19,13 @@ export async function signOut(logoutUrl: string, idToken: string, clientId: stri
   if (signingOut) return;
   signingOut = true;
   // 1. Sign out from our App.
-  await appSignOut({ redirect: false });
+  try {
+    await appSignOut({ redirect: false });
+  } catch (error) {
+    // Allow the user to retry, e.g. after a network failure.
+    signingOut = false;
+    throw error;
+  }
   // 2. Sign out from the Keycloak.
   window.location.href = buildLogoutUrl(logoutUrl, idToken, clientId, window.location.origin);
 }
