@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import axios from 'axios';
-import { addMinutes, addSeconds } from 'date-fns';
+import { addMinutes } from 'date-fns';
 import jwt from 'jsonwebtoken';
 import _forEach from 'lodash-es/forEach';
 import _get from 'lodash-es/get';
@@ -24,6 +24,40 @@ interface DecodedToken {
 
 type KeycloakProfileWithIdir = KeycloakProfile & { idir_guid?: string };
 
+// Refresh this long before Keycloak's access token expires.
+const REFRESH_BEFORE_EXPIRY_MS = 60_000;
+// After a temporary refresh failure, retry this soon (but never after the token expires).
+const REFRESH_RETRY_MS = 30_000;
+// How long one request may hold a refresh; longer than the 10-second Keycloak request timeout.
+const REFRESH_LEASE_MS = 15_000;
+// How long a request waits for another request's in-flight refresh of an expired token.
+const REFRESH_WAIT_MS = 12_000;
+const REFRESH_POLL_MS = 250;
+
+function accessTokenExpiry(accessToken: string) {
+  const decoded = jwt.decode(accessToken) as { exp?: unknown } | null;
+  return typeof decoded?.exp === 'number' ? new Date(decoded.exp * 1000) : null;
+}
+
+// Whether the last access token Keycloak issued for this session has not yet expired.
+function isAccessTokenUnexpired(accessToken: string) {
+  const expiry = accessTokenExpiry(accessToken);
+  return expiry !== null && expiry.getTime() > Date.now();
+}
+
+function earliest(...dates: Date[]) {
+  return new Date(Math.min(...dates.map((date) => date.getTime())));
+}
+
+function nextRefreshTime(accessToken: string) {
+  const now = new Date();
+  const regular = addMinutes(now, USER_TOKEN_REFRESH_INTERVAL);
+  const expiry = accessTokenExpiry(accessToken);
+  if (!expiry) return regular;
+  const beforeExpiry = new Date(Math.max(now.getTime(), expiry.getTime() - REFRESH_BEFORE_EXPIRY_MS));
+  return earliest(regular, beforeExpiry);
+}
+
 function getSessionData(tokens: { access_token?: string; refresh_token?: string; id_token?: string }) {
   const { access_token, refresh_token = '', id_token = '' } = tokens;
 
@@ -41,7 +75,7 @@ function getSessionData(tokens: { access_token?: string; refresh_token?: string;
     }
   });
 
-  const nextTokenRefreshTime = addMinutes(new Date(), USER_TOKEN_REFRESH_INTERVAL);
+  const nextTokenRefreshTime = nextRefreshTime(access_token);
 
   return {
     idirGuid: idir_guid,
@@ -75,9 +109,6 @@ function revokedSession() {
   };
 }
 
-// After a temporary refresh failure, retry well before the current access token expires.
-const REFRESH_RETRY_SECONDS = 30;
-
 type SessionData = NonNullable<ReturnType<typeof getSessionData>>;
 
 type RefreshResult =
@@ -86,12 +117,6 @@ type RefreshResult =
   | { status: 'invalid' }
   // Keycloak could not be reached or failed; the refresh token may still be valid.
   | { status: 'unavailable' };
-
-// Whether the last access token Keycloak issued for this session has not yet expired.
-function isAccessTokenUnexpired(accessToken: string) {
-  const decoded = jwt.decode(accessToken) as { exp?: unknown } | null;
-  return typeof decoded?.exp === 'number' && decoded.exp * 1000 > Date.now();
-}
 
 async function refreshSession(current: UserSession): Promise<RefreshResult> {
   if (!current.refreshToken) return { status: 'invalid' };
@@ -133,7 +158,8 @@ function nextSessionState(current: UserSession, result: RefreshResult) {
   }
   // Keep the session through a temporary failure only while Keycloak's own access token is valid.
   if (result.status === 'unavailable' && isAccessTokenUnexpired(current.accessToken)) {
-    return { nextTokenRefreshTime: addSeconds(new Date(), REFRESH_RETRY_SECONDS) };
+    const retry = new Date(Date.now() + REFRESH_RETRY_MS);
+    return { nextTokenRefreshTime: earliest(retry, accessTokenExpiry(current.accessToken)!) };
   }
   return revokedSession();
 }
@@ -148,7 +174,7 @@ async function getUserSessionToRefresh(idirGuid: string, sessionVersion?: string
         nextTokenRefreshTime: { lt: now },
       },
       data: {
-        nextTokenRefreshTime: addMinutes(now, USER_TOKEN_REFRESH_INTERVAL),
+        nextTokenRefreshTime: new Date(now.getTime() + REFRESH_LEASE_MS),
       },
     });
 
@@ -156,6 +182,40 @@ async function getUserSessionToRefresh(idirGuid: string, sessionVersion?: string
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') return null;
     throw error;
+  }
+}
+
+async function refreshClaimedSession(current: UserSession, sessionVersion?: string) {
+  const result = await refreshSession(current);
+  // A sign-out or a new login may have replaced these credentials during the network request.
+  await prisma.userSession.updateMany({
+    where: {
+      ...sessionFilter(current.idirGuid, sessionVersion),
+      id: current.id,
+      refreshToken: current.refreshToken,
+      nextTokenRefreshTime: current.nextTokenRefreshTime,
+    },
+    data: nextSessionState(current, result),
+  });
+}
+
+// Refresh the session when it is due. If another request is already refreshing an expired
+// access token, wait briefly for it so concurrent requests don't see the session as expired.
+async function refreshOrAwaitSession(idirGuid: string, sessionVersion?: string) {
+  const deadline = Date.now() + REFRESH_WAIT_MS;
+  for (;;) {
+    const current = await getUserSessionToRefresh(idirGuid, sessionVersion);
+    if (current) return refreshClaimedSession(current, sessionVersion);
+
+    const stored = await prisma.userSession.findFirst({
+      where: sessionFilter(idirGuid, sessionVersion),
+      select: { accessToken: true, nextTokenRefreshTime: true },
+    });
+    if (!stored?.accessToken || isAccessTokenUnexpired(stored.accessToken)) return;
+    // Only wait while a refresh lease is held; otherwise the expired session stays rejected.
+    const leaseHeld = stored.nextTokenRefreshTime.getTime() <= Date.now() + REFRESH_LEASE_MS;
+    if (!leaseHeld || Date.now() >= deadline) return;
+    await new Promise((resolve) => setTimeout(resolve, REFRESH_POLL_MS));
   }
 }
 
@@ -211,7 +271,9 @@ export async function generateSession({
         }),
     ]);
 
-    if (!user || !userSession || (!userSessionOverride && !userSession.accessToken)) {
+    // Browser sessions are only valid while Keycloak's access token is; explicit overrides
+    // (service accounts) carry no Keycloak access token.
+    if (!user || !userSession || (!userSessionOverride && !isAccessTokenUnexpired(userSession.accessToken))) {
       session.roles = [];
       session.requiresRelogin = true;
     } else {
@@ -502,21 +564,7 @@ export const authOptions: AuthOptions = {
 
       if (!token.idirGuid) return token;
 
-      const current = await getUserSessionToRefresh(token.idirGuid, token.sessionVersion);
-      if (current) {
-        const result = await refreshSession(current);
-        // A sign-out or a new login may have replaced these credentials during the network request.
-        await prisma.userSession.updateMany({
-          where: {
-            ...sessionFilter(current.idirGuid, token.sessionVersion),
-            id: current.id,
-            refreshToken: current.refreshToken,
-            nextTokenRefreshTime: current.nextTokenRefreshTime,
-          },
-          data: nextSessionState(current, result),
-        });
-      }
-
+      await refreshOrAwaitSession(token.idirGuid, token.sessionVersion);
       return token;
     },
     session: generateSession.bind(this),

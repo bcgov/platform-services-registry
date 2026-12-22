@@ -21,6 +21,10 @@ describe('buildLogoutUrl', () => {
     expect(url.searchParams.get('post_logout_redirect_uri')).toBe(ORIGIN);
   });
 
+  it('falls back to the app origin when the logout URL is not loaded', () => {
+    expect(buildLogoutUrl('', 'id-token', 'pltsvc', ORIGIN)).toBe(ORIGIN);
+  });
+
   it('encodes parameter values', () => {
     const url = buildLogoutUrl(LOGOUT_URL, 'a&b=c', 'pltsvc', ORIGIN);
 

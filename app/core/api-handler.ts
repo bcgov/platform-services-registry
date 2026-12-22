@@ -67,7 +67,10 @@ function createApiHandler<
         let jwtData!: any;
 
         if (session?.requiresRelogin) {
-          return UnauthorizedResponse('session requires relogin');
+          const requiresAuth = Boolean(roles?.length || permissions?.length || keycloakOauth2 || useServiceAccount);
+          if (requiresAuth) return UnauthorizedResponse('session requires relogin');
+          // Public routes (such as /api/info) treat a stale cookie as signed out.
+          session = null;
         }
 
         const needsServiceAccount = !session && useServiceAccount && !keycloakOauth2;
