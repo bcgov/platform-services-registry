@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../../_assets/logo.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
     
     
       
@@ -53,7 +53,7 @@
       
     
     
-    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
 
@@ -1605,6 +1605,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#rolling-back-to-a-release-from-before-the-network-policy-hardening" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Rolling back to a release from before the network policy hardening
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -2986,6 +2997,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#rolling-back-to-a-release-from-before-the-network-policy-hardening" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Rolling back to a release from before the network policy hardening
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -3049,6 +3071,25 @@
 </span></code></pre></div></td></tr></table></div></p>
 </li>
 </ol>
+<h2 id="rolling-back-to-a-release-from-before-the-network-policy-hardening">Rolling back to a release from before the network policy hardening<a class="headerlink" href="#rolling-back-to-a-release-from-before-the-network-policy-hardening" title="Permanent link">&para;</a></h2>
+<p>Releases from the network policy hardening onward only let labelled pods reach MongoDB. Helm runs the
+target revision's <code>pre-rollback</code> hooks (database backup, Prisma and data migrations) before it restores
+that revision's network policies. Hook pods from older revisions don't have those labels, so they can't
+reach MongoDB, the hooks fail, and the rollback stops.</p>
+<p>To roll back past that change:</p>
+<ol>
+<li>Confirm a recent database backup exists. The <code>pltsvc-db-backup</code> deployment takes them on a schedule.</li>
+<li>
+<p>Roll back without hooks. The OCP UI can't do this, so use the CLI:</p>
+<div class="language-bash highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-4-1">1</a></span></pre></div></td><td class="code"><div><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1"></a>helm<span class="w"> </span>rollback<span class="w"> </span>pltsvc<span class="w"> </span>&lt;revision_number&gt;<span class="w"> </span>--no-hooks
+</span></code></pre></div></td></tr></table></div>
+<p>The older revision's network policies are restored as part of the rollback.</p>
+</li>
+<li>
+<p>Verify the release with <code>helm status pltsvc</code> and check that the app pods are ready.</p>
+</li>
+</ol>
+<p>Rollbacks between revisions that both include the hardening don't need <code>--no-hooks</code>.</p>
 
 
 
