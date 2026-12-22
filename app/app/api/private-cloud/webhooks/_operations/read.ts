@@ -1,7 +1,6 @@
 import { Session } from 'next-auth';
 import { TypeOf } from 'zod';
-import prisma from '@/core/prisma';
-import { BadRequestResponse, OkResponse, UnauthorizedResponse } from '@/core/responses';
+import { NotFoundResponse, OkResponse, UnauthorizedResponse } from '@/core/responses';
 import { models } from '@/services/db';
 import { getPathParamSchema } from '../[licencePlate]/schema';
 
@@ -13,22 +12,17 @@ export default async function readOp({
   pathParams: TypeOf<typeof getPathParamSchema>;
 }) {
   const { licencePlate } = pathParams;
+  const result = await models.privateCloudProductWebhook.getByLicencePlate(licencePlate, session);
 
-  const product = await prisma.privateCloudProduct.findFirst({ where: { licencePlate }, select: { id: true } });
-  if (!product) {
-    return BadRequestResponse('invalid licence plate');
+  if (result.status === 'not_found') {
+    return session.permissions.viewPrivateProductWebhook
+      ? NotFoundResponse('Private Cloud product not found')
+      : UnauthorizedResponse();
   }
 
-  const existing = await prisma.privateCloudProductWebhook.findFirst({ where: { licencePlate }, select: { id: true } });
-  if (!existing) {
-    await prisma.privateCloudProductWebhook.create({ data: { licencePlate } });
-  }
-
-  const { data: webhook } = await models.privateCloudProductWebhook.get({ where: { licencePlate } }, session);
-
-  if (!webhook?._permissions.view) {
+  if (result.status === 'forbidden') {
     return UnauthorizedResponse();
   }
 
-  return OkResponse(webhook);
+  return OkResponse(result.data);
 }

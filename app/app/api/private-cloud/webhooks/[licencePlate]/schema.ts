@@ -1,13 +1,11 @@
 import { z } from 'zod';
 
-export const getPathParamSchema = z.object({
-  licencePlate: z.string(),
+const licencePlateParamSchema = z.object({
+  licencePlate: z.string().trim().min(1),
 });
 
-export const putPathParamSchema = z.object({
-  licencePlate: z.string(),
-});
+export const getPathParamSchema = licencePlateParamSchema;
 
-export const deletePathParamSchema = z.object({
-  licencePlate: z.string(),
-});
+export const putPathParamSchema = licencePlateParamSchema;
+
+export const deletePathParamSchema = licencePlateParamSchema;
