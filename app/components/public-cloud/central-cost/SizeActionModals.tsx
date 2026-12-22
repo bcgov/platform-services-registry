@@ -125,7 +125,7 @@ export function SizeHistoryModal({
     <Modal opened={Boolean(row)} onClose={onClose} title={`Size history: ${row?.licencePlate ?? ''}`} size="xl">
       {isLoading && <p className="text-sm">Loading…</p>}
       {isError && <Alert color="red">Could not load the size history.</Alert>}
-      {data && data.history.length === 0 && (
+      {data?.history.length === 0 && (
         <p className="text-sm">
           No stored sizes for {fiscalYearLabel}. The project shows an estimate until it is sized.
         </p>
