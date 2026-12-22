@@ -1,5 +1,5 @@
 import { expect } from '@jest/globals';
-import axios from 'axios';
+import axios, { AxiosError } from 'axios';
 import jwt from 'jsonwebtoken';
 import { NextRequest } from 'next/server';
 import { Session } from 'next-auth';
@@ -22,6 +22,7 @@ function createAccessToken(payload: {
   roles?: string[];
   teamClientId?: string;
   teamRoles?: string[];
+  exp?: number;
 }) {
   const resourceAccess: Record<string, { roles: string[] }> = {
     [AUTH_RESOURCE]: { roles: payload.roles ?? [] },
@@ -36,6 +37,7 @@ function createAccessToken(payload: {
       email: payload.email,
       sub: payload.sub,
       resource_access: resourceAccess,
+      ...(payload.exp === undefined ? {} : { exp: payload.exp }),
     },
     'test-signing-secret',
   );
@@ -270,6 +272,94 @@ describe('auth-options session lifecycle', () => {
         where: { idirGuid: TEST_USER.email },
       });
       expect(emailSession).toBeNull();
+    });
+
+    describe('when the refresh request fails', () => {
+      const nowSeconds = () => Math.floor(Date.now() / 1000);
+
+      const keycloakError = (status: number | undefined, error?: string) =>
+        new AxiosError(
+          'Request failed',
+          status ? 'ERR_BAD_RESPONSE' : 'ECONNABORTED',
+          undefined,
+          undefined,
+          status ? ({ status, data: error ? { error } : {} } as any) : undefined,
+        );
+
+      const createDueSession = async (accessTokenExp: number) => {
+        const accessToken = createAccessToken({
+          idir_guid: TEST_USER.idirGuid,
+          email: TEST_USER.email,
+          sub: 'kc-sub-1',
+          roles: [GlobalRole.Admin],
+          exp: accessTokenExp,
+        });
+        await prisma.userSession.create({
+          data: {
+            idirGuid: TEST_USER.idirGuid,
+            nextTokenRefreshTime: new Date(Date.now() - 60_000),
+            accessToken,
+            refreshToken: 'refresh-token',
+            idToken: 'id-token',
+            sub: 'kc-sub-1',
+            roles: [GlobalRole.Admin],
+            teams: [],
+          },
+        });
+        return accessToken;
+      };
+
+      const runRefresh = () =>
+        jwtCallback({ token: { idirGuid: TEST_USER.idirGuid, email: TEST_USER.email }, account: null } as any);
+
+      const readSession = () => prisma.userSession.findUniqueOrThrow({ where: { idirGuid: TEST_USER.idirGuid } });
+
+      it('revokes immediately when Keycloak rejects the refresh token, even before the access token expires', async () => {
+        await createDueSession(nowSeconds() + 300);
+        jest.spyOn(axios, 'post').mockRejectedValueOnce(keycloakError(400, 'invalid_grant'));
+
+        await runRefresh();
+
+        expect(await readSession()).toMatchObject({ accessToken: '', refreshToken: '', idToken: '', roles: [] });
+      });
+
+      it.each([
+        ['a timeout', keycloakError(undefined)],
+        ['a 503 response', keycloakError(503)],
+        ['an invalid_client response', keycloakError(401, 'invalid_client')],
+        ['a non-HTTP error', new Error('socket hang up')],
+      ])('keeps the session and retries soon after %s while the access token is unexpired', async (_, error) => {
+        const accessToken = await createDueSession(nowSeconds() + 300);
+        jest.spyOn(axios, 'post').mockRejectedValueOnce(error);
+
+        await runRefresh();
+
+        const record = await readSession();
+        expect(record).toMatchObject({
+          accessToken,
+          refreshToken: 'refresh-token',
+          idToken: 'id-token',
+          roles: [GlobalRole.Admin],
+        });
+        const retryInMs = record.nextTokenRefreshTime.getTime() - Date.now();
+        expect(retryInMs).toBeGreaterThan(0);
+        expect(retryInMs).toBeLessThanOrEqual(30_000);
+        const session = await generateSession({
+          session: {} as Session,
+          token: { idirGuid: TEST_USER.idirGuid, email: TEST_USER.email },
+        });
+        expect(session.requiresRelogin).toBe(false);
+        expect(session.isAdmin).toBe(true);
+      });
+
+      it('revokes after a temporary failure once the access token has expired', async () => {
+        await createDueSession(nowSeconds() - 1);
+        jest.spyOn(axios, 'post').mockRejectedValueOnce(keycloakError(503));
+
+        await runRefresh();
+
+        expect(await readSession()).toMatchObject({ accessToken: '', refreshToken: '', idToken: '', roles: [] });
+      });
     });
 
     it('does not refresh when nextTokenRefreshTime is in the future', async () => {

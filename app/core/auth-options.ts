@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import axios from 'axios';
-import { addMinutes } from 'date-fns';
+import { addMinutes, addSeconds } from 'date-fns';
 import jwt from 'jsonwebtoken';
 import _forEach from 'lodash-es/forEach';
 import _get from 'lodash-es/get';
@@ -75,8 +75,26 @@ function revokedSession() {
   };
 }
 
-async function refreshSession(current: UserSession) {
-  if (!current.refreshToken) return null;
+// After a temporary refresh failure, retry well before the current access token expires.
+const REFRESH_RETRY_SECONDS = 30;
+
+type SessionData = NonNullable<ReturnType<typeof getSessionData>>;
+
+type RefreshResult =
+  | { status: 'refreshed'; data: SessionData }
+  // Keycloak rejected the refresh token, or returned tokens without a valid identity.
+  | { status: 'invalid' }
+  // Keycloak could not be reached or failed; the refresh token may still be valid.
+  | { status: 'unavailable' };
+
+// Whether the last access token Keycloak issued for this session has not yet expired.
+function isAccessTokenUnexpired(accessToken: string) {
+  const decoded = jwt.decode(accessToken) as { exp?: unknown } | null;
+  return typeof decoded?.exp === 'number' && decoded.exp * 1000 > Date.now();
+}
+
+async function refreshSession(current: UserSession): Promise<RefreshResult> {
+  if (!current.refreshToken) return { status: 'invalid' };
   const tokenEndpoint = `${AUTH_SERVER_URL}/realms/${AUTH_RELM}/protocol/openid-connect/token`;
   const params = new URLSearchParams({
     client_id: AUTH_RESOURCE,
@@ -94,10 +112,30 @@ async function refreshSession(current: UserSession) {
     });
 
     // Keycloak may omit unchanged refresh and ID tokens.
-    return getSessionData({ refresh_token: current.refreshToken, id_token: current.idToken, ...response.data });
-  } catch {
-    return null;
+    const data = getSessionData({ refresh_token: current.refreshToken, id_token: current.idToken, ...response.data });
+    return data ? { status: 'refreshed', data } : { status: 'invalid' };
+  } catch (error) {
+    // invalid_grant covers expired, revoked or ended sessions and disabled users.
+    if (axios.isAxiosError(error) && error.response?.status === 400 && error.response.data?.error === 'invalid_grant') {
+      return { status: 'invalid' };
+    }
+    logger.warn('Keycloak token refresh unavailable', {
+      status: axios.isAxiosError(error) ? error.response?.status : undefined,
+    });
+    return { status: 'unavailable' };
   }
+}
+
+function nextSessionState(current: UserSession, result: RefreshResult) {
+  if (result.status === 'refreshed') {
+    const { data } = result;
+    return data.idirGuid === current.idirGuid && data.sub === current.sub ? data : revokedSession();
+  }
+  // Keep the session through a temporary failure only while Keycloak's own access token is valid.
+  if (result.status === 'unavailable' && isAccessTokenUnexpired(current.accessToken)) {
+    return { nextTokenRefreshTime: addSeconds(new Date(), REFRESH_RETRY_SECONDS) };
+  }
+  return revokedSession();
 }
 
 async function getUserSessionToRefresh(idirGuid: string, sessionVersion?: string) {
@@ -466,7 +504,7 @@ export const authOptions: AuthOptions = {
 
       const current = await getUserSessionToRefresh(token.idirGuid, token.sessionVersion);
       if (current) {
-        const data = await refreshSession(current);
+        const result = await refreshSession(current);
         // A sign-out or a new login may have replaced these credentials during the network request.
         await prisma.userSession.updateMany({
           where: {
@@ -475,7 +513,7 @@ export const authOptions: AuthOptions = {
             refreshToken: current.refreshToken,
             nextTokenRefreshTime: current.nextTokenRefreshTime,
           },
-          data: data?.idirGuid === current.idirGuid && data.sub === current.sub ? data : revokedSession(),
+          data: nextSessionState(current, result),
         });
       }
 
