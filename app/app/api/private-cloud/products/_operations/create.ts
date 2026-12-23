@@ -8,6 +8,7 @@ import { DecisionStatus, ProjectStatus, RequestType, EventType, TaskType, Cluste
 import { sendCreateRequestEmails, sendRequestApprovalEmails } from '@/services/ches/private-cloud';
 import { createEvent, models, privateCloudRequestDetailInclude, tasks } from '@/services/db';
 import { validatePrivateCloudNatsCredentials } from '@/services/nats';
+import { encryptWebhookSecret } from '@/utils/node/webhook-crypto';
 import { PrivateCloudCreateRequestBody } from '@/validation-schemas/private-cloud';
 
 export default async function createOp({ session, body }: { session: Session; body: PrivateCloudCreateRequestBody }) {
@@ -91,10 +92,10 @@ export default async function createOp({ session, body }: { session: Session; bo
     prisma.privateCloudProductWebhook.create({
       data: {
         licencePlate,
-        url,
-        secret,
-        username,
-        password,
+        url: url ? url.trim() : null,
+        secret: encryptWebhookSecret(secret, licencePlate),
+        username: username || null,
+        password: encryptWebhookSecret(password, licencePlate),
       },
     }),
   ];

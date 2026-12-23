@@ -14,6 +14,7 @@ import {
   PrivateCloudProductMemberRole,
 } from '@/prisma/client';
 import { processEnumString, processBoolean } from '@/utils/js';
+import { validateWebhookUrlStructure } from '@/utils/js/webhook-url';
 import {
   hasRepositoriesSchema,
   optionalCommentSchema,
@@ -160,23 +161,36 @@ export const _privateCloudCreateRequestBodySchema = z.object({
   notificationEmails: z.array(z.string().trim().pipe(z.email('Invalid email address'))).default([]),
 });
 
-export const privateCloudProductWebhookBodySchema = z.object({
-  url: z
-    .string()
-    .url()
-    .refine((value) => value.startsWith('https://'), {
-      message: 'The URL must start with https://',
-    })
-    .or(z.literal(''))
-    .or(z.null())
-    .optional(),
+const webhookUrlSchema = z
+  .string()
+  .trim()
+  .url()
+  .superRefine((value, ctx) => {
+    const check = validateWebhookUrlStructure(value);
+    if (!check.valid) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: check.reason,
+      });
+    }
+  });
+
+const privateCloudProductWebhookFieldsSchema = z.object({
+  url: webhookUrlSchema.or(z.literal('')).or(z.null()).optional(),
   secret: z.string().min(2).max(40).or(z.literal('')).or(z.null()).optional(),
   username: z.string().min(2).max(40).or(z.literal('')).or(z.null()).optional(),
   password: z.string().min(2).max(40).or(z.literal('')).or(z.null()).optional(),
 });
 
+export const privateCloudProductWebhookBodySchema = privateCloudProductWebhookFieldsSchema.extend({
+  clearSecret: z.boolean().optional(),
+  clearPassword: z.boolean().optional(),
+});
+
 export const privateCloudCreateRequestBodySchema = applyCommonPrivateCloudValidations(
-  _privateCloudCreateRequestBodySchema.merge(privateCloudAgMinistrySchema).merge(privateCloudProductWebhookBodySchema),
+  _privateCloudCreateRequestBodySchema
+    .merge(privateCloudAgMinistrySchema)
+    .merge(privateCloudProductWebhookFieldsSchema),
 );
 
 const _privateCloudEditRequestBodySchema = _privateCloudCreateRequestBodySchema.merge(

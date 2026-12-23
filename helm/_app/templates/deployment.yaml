@@ -90,6 +90,9 @@ spec:
             {{- if .Data.data.PUBLIC_NATS_PASSWORD }}
             export PUBLIC_NATS_PASSWORD='{{ .Data.data.PUBLIC_NATS_PASSWORD | replaceAll "'" "'\"'\"'" }}'
             {{- end }}
+            {{- if .Data.data.WEBHOOK_ENCRYPTION_KEY }}
+            export WEBHOOK_ENCRYPTION_KEY='{{ .Data.data.WEBHOOK_ENCRYPTION_KEY | replaceAll "'" "'\"'\"'" }}'
+            {{- end }}
           {{- end }}`}}
       labels:
         {{- include "app.labels" . | nindent 8 }}

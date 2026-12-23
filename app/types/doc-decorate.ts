@@ -86,6 +86,8 @@ export interface UserDecorate {
 }
 
 export interface PrivateCloudProductWebhookDecorate {
+  hasSecret: boolean;
+  hasPassword: boolean;
   _permissions: {
     view: boolean;
     edit: boolean;
