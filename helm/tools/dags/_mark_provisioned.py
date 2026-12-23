@@ -1,3 +1,4 @@
+import os
 import requests
 from bson.objectid import ObjectId
 from _projects import get_mongo_db
@@ -110,3 +111,23 @@ def fetch_products_mark_completed(
                     print(f"Marked {licence_plate} as Provisioned")
             except Exception as e:
                 print(f"Failed to mark {licence_plate} as Provisioned: {e}")
+
+
+def fetch_products_mark_completed_from_env(
+    provisioner_api_url_env,
+    mark_provisioned_url,
+    mongo_conn_id,
+    kc_auth_url,
+    kc_realm,
+    kc_client_id_env,
+    kc_client_secret_env,
+):
+    return fetch_products_mark_completed(
+        provisioner_api_url=os.getenv(provisioner_api_url_env),
+        mark_provisioned_url=mark_provisioned_url,
+        mongo_conn_id=mongo_conn_id,
+        kc_auth_url=kc_auth_url,
+        kc_realm=kc_realm,
+        kc_client_id=os.getenv(kc_client_id_env),
+        kc_client_secret=os.getenv(kc_client_secret_env),
+    )

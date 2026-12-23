@@ -1,3 +1,4 @@
+import os
 import time
 import json
 from bson.objectid import ObjectId
@@ -206,3 +207,19 @@ def update_mailchimp_segment(api_key, server_prefix, list_id, tag_id, mongo_conn
     print("'add_tag_to_emails' completed")
 
     print("Mailchimp tag update process completed successfully.")
+
+
+def update_mailchimp_segment_from_env(
+    api_key_env,
+    server_prefix_env,
+    list_id_env,
+    tag_id_env,
+    mongo_conn_id,
+):
+    return update_mailchimp_segment(
+        api_key=os.getenv(api_key_env),
+        server_prefix=os.getenv(server_prefix_env),
+        list_id=os.getenv(list_id_env),
+        tag_id=os.getenv(tag_id_env),
+        mongo_conn_id=mongo_conn_id,
+    )

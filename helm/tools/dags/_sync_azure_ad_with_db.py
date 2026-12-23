@@ -1,3 +1,4 @@
+import os
 from _projects import get_mongo_db
 from _msgraph import MsGraph
 
@@ -189,3 +190,19 @@ def sync_db_users_with_azure_ad(
     print(f"\nTotal invalid idirGuid users: {len(invalid_guid_report)}")
     print(f"Total fixed idirGuid users: {len(fixed_guid_report)}")
     print(f"Total archived users: {len(archived_report)}")
+
+
+def sync_db_users_with_azure_ad_from_env(
+    mongo_conn_id,
+    ms_graph_api_tenant_id_env,
+    ms_graph_api_client_id_env,
+    ms_graph_api_client_private_key_env,
+    ms_graph_api_client_certificate_env,
+):
+    return sync_db_users_with_azure_ad(
+        mongo_conn_id=mongo_conn_id,
+        ms_graph_api_tenant_id=os.getenv(ms_graph_api_tenant_id_env),
+        ms_graph_api_client_id=os.getenv(ms_graph_api_client_id_env),
+        ms_graph_api_client_private_key=os.getenv(ms_graph_api_client_private_key_env),
+        ms_graph_api_client_certificate=os.getenv(ms_graph_api_client_certificate_env),
+    )

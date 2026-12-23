@@ -1,4 +1,4 @@
-{{- if and .Values.airflow.enabled (gt .Release.Revision 1)}}
+{{- if and .Values.airflow.enabled (or (gt .Release.Revision 1) .Release.IsUpgrade) }}
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -17,12 +17,9 @@ spec:
     spec:
       containers:
         - name: {{ include "main.fullname" . }}-airflow-dags-copy
-          image: junminahn/rsync:latest
-          command: [/bin/sh, -c]
-          args:
-            - |
-              rsync --verbose --archive --omit-dir-times --no-perms --delete --exclude=__pycache__ "/newdags/" "/dags"
-              ls -al /dags
+          image: junminahn/rsync@sha256:e77e993ded668aa3abfb5f8010e51ea84d060ad02d96706f7308a9d2d5edf88e
+          command: [rsync]
+          args: [--verbose, --archive, --omit-dir-times, --no-perms, --delete, --exclude=__pycache__, /newdags/, /dags]
           resources:
             limits:
               cpu: 100m
@@ -32,12 +29,22 @@ spec:
               memory: 64Mi
           env:
             - name: DAGS_SHA
-              value: {{ .Values.dags.sha }}
+              value: {{ .Values.dags.sha | default "" | quote }}
           volumeMounts:
             - name: secdash-airflow-dags
               mountPath: /dags
             {{- if .Values.dags.volumeMounts }}
               {{- toYaml .Values.dags.volumeMounts | nindent 12 }}
+            {{- else }}
+            {{- /* Mount individual files so rsync copies contents, not ConfigMap symlinks. */}}
+            {{- range $path, $_ := .Files.Glob "dags/*" }}
+            {{- if not (hasPrefix "." (base $path)) }}
+            - name: secdash-airflow-dags-copy
+              mountPath: {{ printf "/newdags/%s" (base $path) | quote }}
+              subPath: {{ base $path | quote }}
+              readOnly: true
+            {{- end }}
+            {{- end }}
             {{- end }}
       volumes:
         - name: secdash-airflow-dags-copy
