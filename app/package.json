@@ -87,7 +87,7 @@
     "next-auth": "^4.24.12",
     "powerbi-client": "^2.25.0",
     "powerbi-client-react": "^2.0.2",
-    "postcss": "8.5.34",
+    "postcss": "8.5.35",
     "react": "^19.2.1",
     "react-chartjs-2": "^6.0.0",
     "react-dom": "^19.2.8",
