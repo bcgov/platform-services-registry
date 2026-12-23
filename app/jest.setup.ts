@@ -136,6 +136,8 @@ export async function cleanUp() {
   await prisma.monthlyFxRate.deleteMany();
   await prisma.varianceNote.deleteMany();
   await prisma.cloudCostForecast.deleteMany();
+  await prisma.publicCloudCentralCostRateCard.deleteMany();
+  await prisma.publicCloudProductCentralCostSize.deleteMany();
 
   // Delete projects
   await prisma.privateCloudProductWebhook.deleteMany();
