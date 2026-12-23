@@ -1,11 +1,11 @@
 import { expect } from '@jest/globals';
 import { GlobalRole } from '@/constants';
+import prisma from '@/core/prisma';
 import { createSamplePrivateCloudProductData } from '@/helpers/mock-resources';
 import { resourceRequests1, resourceRequests2 } from '@/helpers/mock-resources/private-cloud-product';
 import { findOtherMockUsers } from '@/helpers/mock-users';
 import { DecisionStatus, Cluster, PrivateCloudProductMemberRole, RequestType } from '@/prisma/client';
-import { mockSessionByIdirGuid, mockSessionByRole } from '@/services/api-test/core';
-import { mockTeamServiceAccount } from '@/services/api-test/core';
+import { mockSessionByIdirGuid, mockSessionByRole, mockTeamServiceAccount } from '@/services/api-test/core';
 import { createPrivateCloudProduct, editPrivateCloudProduct } from '@/services/api-test/private-cloud/products';
 import { makePrivateCloudRequestDecision } from '@/services/api-test/private-cloud/requests';
 import { provisionPrivateCloudProduct } from '@/services/api-test/v1/private-cloud';
@@ -35,36 +35,65 @@ async function makeBasicProductChange(extra = {}) {
   return response;
 }
 
-async function createAndProvisionProduct(cluster: Cluster) {
+async function provisionProduct(licencePlate: string) {
+  await mockTeamServiceAccount(['private-admin']);
+  const provisionResponse = await provisionPrivateCloudProduct(licencePlate);
+  expect(provisionResponse.status).toBe(200);
+}
+
+async function createAndProvisionProduct(
+  cluster: Cluster,
+  options: {
+    data?: Record<string, any>;
+    creatorRole?: GlobalRole;
+    golddrEnabled?: boolean;
+    skipApproval?: boolean;
+  } = {},
+) {
+  const { data, creatorRole, golddrEnabled, skipApproval = false } = options;
   const product = createSamplePrivateCloudProductData({
     data: {
       cluster,
       resourceRequests: resourceRequests1,
+      ...data,
     },
   });
 
-  await mockSessionByIdirGuid(product.projectOwner.idirGuid);
+  if (creatorRole) {
+    await mockSessionByRole(creatorRole);
+  } else {
+    await mockSessionByIdirGuid(product.projectOwner.idirGuid);
+  }
 
-  const createResponse = await createPrivateCloudProduct(product);
+  const createPayload = golddrEnabled === undefined ? product : { ...product, golddrEnabled };
+  const createResponse = await createPrivateCloudProduct(createPayload);
   expect(createResponse.status).toBe(200);
 
   const request = await createResponse.json();
 
-  await mockSessionByRole(GlobalRole.PrivateReviewer);
+  if (!skipApproval) {
+    await mockSessionByRole(GlobalRole.PrivateReviewer);
+    const approvalResponse = await makePrivateCloudRequestDecision(request.id, {
+      ...request.decisionData,
+      type: RequestType.CREATE,
+      decision: DecisionStatus.APPROVED,
+    });
+    expect(approvalResponse.status).toBe(200);
+  }
 
-  const approvalResponse = await makePrivateCloudRequestDecision(request.id, {
-    ...request.decisionData,
-    type: RequestType.CREATE,
-    decision: DecisionStatus.APPROVED,
-  });
-  expect(approvalResponse.status).toBe(200);
-
-  await mockTeamServiceAccount(['private-admin']);
-
-  const provisionResponse = await provisionPrivateCloudProduct(request.licencePlate);
-  expect(provisionResponse.status).toBe(200);
+  await provisionProduct(request.licencePlate);
 
   return { product, request };
+}
+
+async function submitEditRequest(request: PrivateCloudRequestDetailDecorated, overrides: Record<string, any> = {}) {
+  const response = await editPrivateCloudProduct(request.licencePlate, {
+    ...request.decisionData,
+    isAgMinistry: request.project?.organization.isAgMinistry ?? false,
+    ...overrides,
+  });
+  expect(response.status).toBe(200);
+  return response.json();
 }
 
 describe('Update Private Cloud Product - Permissions', () => {
@@ -473,5 +502,107 @@ describe('Update Private Cloud Product - Validations', () => {
     const responseData = await response.json();
 
     expect(responseData.decisionData.resourceRequests.development.gpu).toBe(4);
+  });
+
+  it.each([
+    {
+      name: 'pin isTest to false when product editor sends isTest true for a permanent product',
+      initialIsTest: false,
+      requestedIsTest: true,
+      editorRole: undefined,
+    },
+    {
+      name: 'pin isTest to true when product editor sends isTest false for a temporary product',
+      initialIsTest: true,
+      requestedIsTest: false,
+      editorRole: undefined,
+    },
+    {
+      name: 'pin isTest on standard edit route even for admin',
+      initialIsTest: false,
+      requestedIsTest: true,
+      editorRole: GlobalRole.Admin,
+    },
+  ])('should $name', async ({ initialIsTest, requestedIsTest, editorRole }) => {
+    const { product, request } = await createAndProvisionProduct(Cluster.SILVER, {
+      data: { isTest: initialIsTest },
+      skipApproval: initialIsTest,
+    });
+
+    if (initialIsTest) {
+      expect(request.decisionStatus).toBe(DecisionStatus.AUTO_APPROVED);
+    }
+
+    if (editorRole) {
+      await mockSessionByRole(editorRole);
+    } else {
+      await mockSessionByIdirGuid(product.projectOwner.idirGuid);
+    }
+
+    const responseData = await submitEditRequest(request, { isTest: requestedIsTest });
+
+    expect(responseData.requestData.isTest).toBe(initialIsTest);
+    expect(responseData.decisionData.isTest).toBe(initialIsTest);
+    expect(responseData.changes?.parentPaths).not.toContain('isTest');
+  });
+
+  it.each([
+    {
+      name: 'force golddrEnabled to false on non-GOLD clusters during update',
+      cluster: Cluster.SILVER,
+      expectedGolddrEnabled: false,
+      expectedDecisionStatus: DecisionStatus.AUTO_APPROVED,
+    },
+    {
+      name: 'allow toggling golddrEnabled on GOLD cluster during update and require review',
+      cluster: Cluster.GOLD,
+      expectedGolddrEnabled: true,
+      expectedDecisionStatus: DecisionStatus.PENDING,
+    },
+  ])('should $name', async ({ cluster, expectedGolddrEnabled, expectedDecisionStatus }) => {
+    const { product, request } = await createAndProvisionProduct(cluster, { golddrEnabled: false });
+
+    await mockSessionByIdirGuid(product.projectOwner.idirGuid);
+    const responseData = await submitEditRequest(request, { golddrEnabled: true });
+
+    expect(responseData.requestData.golddrEnabled).toBe(expectedGolddrEnabled);
+    expect(responseData.decisionData.golddrEnabled).toBe(expectedGolddrEnabled);
+    expect(responseData.decisionStatus).toBe(expectedDecisionStatus);
+  });
+});
+
+describe('Update Private Cloud Product - Temporary Flag Through Provisioning', () => {
+  it('preserves an admin temporary flag change made while an edit is being provisioned', async () => {
+    const { product, request } = await createAndProvisionProduct(Cluster.GOLD, { golddrEnabled: false });
+    const licencePlate = request.licencePlate;
+    await mockSessionByIdirGuid(product.projectOwner.idirGuid);
+    const edit = await submitEditRequest(request, { golddrEnabled: true });
+    expect(edit.decisionStatus).toBe(DecisionStatus.PENDING);
+
+    await mockSessionByRole(GlobalRole.PrivateReviewer);
+    const response = await makePrivateCloudRequestDecision(edit.id, {
+      ...edit.decisionData,
+      golddrEnabled: false,
+      isTest: true,
+      type: RequestType.EDIT,
+      decision: DecisionStatus.APPROVED,
+    });
+    expect(response.status).toBe(200);
+    const approved = await response.json();
+    expect(approved.decisionData.isTest).toBe(false);
+
+    // Simulate the dedicated admin endpoint changing the flag before the callback.
+    await prisma.privateCloudProduct.update({ where: { licencePlate }, data: { isTest: true } });
+    await provisionProduct(licencePlate);
+    const provisioned = await prisma.privateCloudProduct.findUniqueOrThrow({ where: { licencePlate } });
+    expect(provisioned.isTest).toBe(true);
+
+    await mockSessionByIdirGuid(product.projectOwner.idirGuid);
+    const nextEdit = await submitEditRequest(edit, {
+      golddrEnabled: false,
+      description: `${edit.decisionData.description} updated`,
+    });
+    expect(nextEdit.decisionData.isTest).toBe(true);
+    expect(nextEdit.changes?.parentPaths).not.toContain('isTest');
   });
 });

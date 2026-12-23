@@ -71,7 +71,8 @@ export const POST = apiHandler(async ({ pathParams, session }) => {
           })
         : prisma.privateCloudProduct.upsert({
             where: filter,
-            update: decisionData,
+            // An admin may have changed the temporary flag while this request was in flight.
+            update: { ...decisionData, isTest: undefined },
             create: decisionData,
           });
 
