@@ -30,23 +30,17 @@ const headers = [
 ];
 
 interface TableProps {
-  rows: Record<string, any>[];
+  rows: User[];
   userRole: string;
-  setOpenDeleteUser: React.Dispatch<React.SetStateAction<boolean>>;
-  setDeletePerson: React.Dispatch<React.SetStateAction<User>>;
+  onDelete?: (user: User) => void;
 }
 
-export default function TableBodyAWSRoles({ rows, userRole, setOpenDeleteUser, setDeletePerson }: TableProps) {
-  const onDeleteClickHandler = (row: any) => {
-    setDeletePerson(row);
-    setOpenDeleteUser(true);
-  };
-
+export default function TableBodyAWSRoles({ rows, userRole, onDelete }: Readonly<TableProps>) {
   const subHeader = [
     { field: 'firstName', headerName: 'First name' },
     { field: 'lastName', headerName: 'Last name' },
     { field: 'email', headerName: 'Email' },
-  ];
+  ] as const;
 
   return (
     <div className="flow-root overflow-y-auto h-[50vh]">
@@ -82,7 +76,7 @@ export default function TableBodyAWSRoles({ rows, userRole, setOpenDeleteUser, s
                     key={row.id}
                     className={`font-sans font-normal text-base pl-4 sm:pl-6 lg:pl-8 py-4 text-mediumgrey md:table-cell border-b-1`}
                   >
-                    <IconTrash className="hover:cursor-pointer" onClick={() => onDeleteClickHandler(row)} />
+                    {onDelete && <IconTrash className="hover:cursor-pointer" onClick={() => onDelete(row)} />}
                   </td>
                 </tr>
               ))}

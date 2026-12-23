@@ -18,7 +18,7 @@ import {
 } from '@/prisma/client';
 import { listUsersByRoles, findUserByEmail, getKcAdminClient, listClientRoles } from '@/services/keycloak/app-realm';
 import { getUserByIdirGuid, getUserPhoto } from '@/services/msgraph';
-import { MsGraphAppUser, Outcome } from '@/types/user';
+import { DeleteIncompleteUserResult, MsGraphAppUser, Outcome } from '@/types/user';
 import { arrayBufferToBase64 } from '@/utils/js';
 import { UserSearchBody } from '@/validation-schemas';
 
@@ -150,6 +150,26 @@ async function getUserRolesLookup(users: SearchUser[], kcAdminClient: Awaited<Re
   };
 }
 
+// MongoDB equality to null includes missing fields. Exclude arrays that merely contain null or ''.
+const incompleteUserFilter = {
+  _id: { $type: 'objectId' },
+  archived: { $ne: true },
+  idirGuid: { $in: [null, ''], $not: { $type: 'array' } },
+};
+
+function assertUserRows(rows: unknown): asserts rows is { _id?: unknown; email?: unknown; idirGuid?: unknown }[] {
+  if (!Array.isArray(rows)) throw new Error('Unexpected incomplete user query result');
+}
+
+async function allUsersHaveIdirGuid() {
+  const matches = await prisma.user.findRaw({
+    filter: incompleteUserFilter,
+    options: { projection: { _id: 1 }, limit: 1 },
+  });
+  assertUserRows(matches);
+  return matches.length === 0;
+}
+
 export async function searchUsers({
   skip,
   take,
@@ -168,25 +188,32 @@ export async function searchUsers({
     ({ skip, take } = parsePaginationParams(page, pageSize, 10));
   }
 
-  const where: Prisma.UserWhereInput = extraFilter ?? {};
   const orderBy = { [sortKey || defaultSortKey]: Prisma.SortOrder[sortOrder] };
 
   if (search === '*') search = '';
 
+  // Prisma compares BSON values by type. Bound both ends of the GUID string range so null,
+  // missing fields and malformed arrays cannot reach its required String decoder. Keep '' visible.
+  const andConditions: Prisma.UserWhereInput[] = [{ idirGuid: { gte: '', lt: '\u{10ffff}' } }];
+  if (extraFilter) andConditions.push(extraFilter);
+
   if (search) {
     const searchCriteria: Prisma.StringFilter<'User'> = { contains: search, mode: 'insensitive' };
 
-    where.OR = [
-      { firstName: searchCriteria },
-      { lastName: searchCriteria },
-      { email: searchCriteria },
-      { officeLocation: searchCriteria },
-      { jobTitle: searchCriteria },
-      { ministry: searchCriteria },
-    ];
+    andConditions.push({
+      OR: [
+        { firstName: searchCriteria },
+        { lastName: searchCriteria },
+        { email: searchCriteria },
+        { officeLocation: searchCriteria },
+        { jobTitle: searchCriteria },
+        { ministry: searchCriteria },
+      ],
+    });
   }
 
-  const [data, totalCount, missingIdirGuidUser] = await Promise.all([
+  const where = { AND: andConditions };
+  const [data, totalCount, complete] = await Promise.all([
     prisma.user.findMany({
       where,
       skip,
@@ -213,21 +240,11 @@ export async function searchUsers({
         onboardingDate: true,
       },
     }),
-    prisma.user.count({
-      where,
-    }),
-    prisma.user.findFirst({
-      where: {
-        OR: [{ idirGuid: undefined }, { idirGuid: '' }],
-      },
-      select: {
-        idirGuid: true,
-      },
-    }),
+    prisma.user.count({ where }),
+    allUsersHaveIdirGuid(),
   ]);
 
-  const allUsersHaveIdirGuid = !missingIdirGuidUser;
-  return { data, totalCount, allUsersHaveIdirGuid };
+  return { data, totalCount, allUsersHaveIdirGuid: complete };
 }
 
 type PrivateProductSummary = Prisma.PrivateCloudProductGetPayload<{
@@ -350,7 +367,9 @@ export async function searchUsersWithRoles({
   if (isRoleSearch) {
     const ret = await listUsersByRoles(roles, kcAdminClient);
     roleEmails = _compact(ret.users.map((user) => user.email?.toLocaleLowerCase()));
-    if (roleEmails.length === 0) return { data: [], totalCount: 0 };
+    if (roleEmails.length === 0) {
+      return { data: [], totalCount: 0, allUsersHaveIdirGuid: await allUsersHaveIdirGuid() };
+    }
   }
   const filters: Prisma.UserWhereInput[] = [];
 
@@ -575,45 +594,59 @@ export async function getUsersInfoByIds(ids: (string | null | undefined)[]) {
   return filteredIds.map((id) => userMap.get(id) ?? null);
 }
 
-export async function fixUsersMissingIdirGuid() {
-  const users = await prisma.user.findMany({
-    where: {
-      OR: [{ idirGuid: undefined }, { idirGuid: '' }],
-    },
-    select: {
-      id: true,
-      email: true,
-      idirGuid: true,
-      archived: true,
-    },
-  });
+function extractRawObjectId(rawId: unknown) {
+  const id = rawId && typeof rawId === 'object' && '$oid' in rawId ? rawId.$oid : rawId;
+  return typeof id === 'string' && /^[a-f0-9]{24}$/i.test(id) ? id : null;
+}
 
-  const results: Array<{ id: string; email: string; outcome: Outcome; error?: string }> = [];
+function processIncompleteUser(id: string, outcome: Outcome) {
+  // Recheck in the write transaction, including on fallback. A concurrent repair must never be overwritten.
+  return prisma.$transaction(async (tx) => {
+    const matches = await tx.user.findRaw({
+      filter: { ...incompleteUserFilter, _id: { $oid: id } },
+      options: { projection: { email: 1, idirGuid: 1 } },
+    });
+    assertUserRows(matches);
+    const [user] = matches;
+    if (!user || (user.idirGuid != null && user.idirGuid !== '')) return null;
 
-  for (const u of users) {
-    try {
-      await prisma.user.delete({ where: { id: u.id } });
-      results.push({ id: u.id, email: u.email, outcome: 'deleted' });
-    } catch (err: any) {
-      await prisma.user.update({
-        where: { id: u.id },
-        data: {
-          idirGuid: u.id,
-          isGuidValid: false,
-          archived: true,
-        },
-        select: { id: true },
-      });
-
-      const outcome: Outcome = 'archivedDueToError';
-
-      results.push({
-        id: u.id,
-        email: u.email,
-        outcome,
-        error: String(err?.message ?? err),
-      });
+    const email = typeof user.email === 'string' ? user.email : '';
+    if (outcome === 'deleted') {
+      await tx.user.delete({ where: { id }, select: { id: true } });
+      return { id, email, outcome };
     }
+
+    await tx.user.update({
+      where: { id },
+      data: { idirGuid: id, isGuidValid: false, archived: true },
+      select: { id: true },
+    });
+    return { id, email, outcome, error: 'Referenced by existing records' };
+  });
+}
+
+async function cleanUpIncompleteUser(id: string) {
+  try {
+    return await processIncompleteUser(id, 'deleted');
+  } catch (error) {
+    if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2014')) throw error;
+    return processIncompleteUser(id, 'archivedDueToError');
+  }
+}
+
+export async function fixUsersMissingIdirGuid() {
+  const candidates = await prisma.user.findRaw({
+    filter: incompleteUserFilter,
+    options: { projection: { _id: 1 } },
+  });
+  assertUserRows(candidates);
+
+  const results: DeleteIncompleteUserResult['results'] = [];
+  for (const candidate of candidates) {
+    const id = extractRawObjectId(candidate?._id);
+    if (!id) continue;
+    const result = await cleanUpIncompleteUser(id);
+    if (result) results.push(result);
   }
 
   const summary = {

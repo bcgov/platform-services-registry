@@ -1,9 +1,11 @@
 import { expect } from '@jest/globals';
+import { NextRequest } from 'next/server';
 import { GlobalRole } from '@/constants';
 import { FinanceIngestionStatus } from '@/prisma/client';
 import { mockSessionByRole } from '@/services/api-test/core';
 import { postFinanceIngestLines } from '@/services/api-test/public-cloud/finance';
 import { persistBillingPeriod } from '@/services/public-cloud-finance/ingest/persist-billing-period';
+import { POST } from './route';
 
 jest.mock('@/services/public-cloud-finance/ingest/persist-billing-period', () => ({
   persistBillingPeriod: jest.fn(),
@@ -65,5 +67,22 @@ describe('POST /api/public-cloud/finance/ingest/lines', () => {
     });
     expect(res.status).toBe(409);
     expect(res.headers.get('retry-after')).toBe('5');
+  });
+
+  it('passes an explicit empty replacement through to persistence', async () => {
+    await mockSessionByRole(GlobalRole.Admin);
+    const req = new NextRequest('http://localhost/api/public-cloud/finance/ingest/lines', {
+      method: 'POST',
+      body: JSON.stringify({ provider: 'AWS_LZA', year: 2026, month: 7, lines: [], allowEmptyReplace: true }),
+    });
+    mockPersist.mockResolvedValue({
+      runId: 'empty',
+      rowsLoaded: 0,
+      rowsUnmatched: 0,
+      flagsRaised: 0,
+      status: FinanceIngestionStatus.SUCCESS,
+    });
+    expect((await POST(req, {})).status).toBe(200);
+    expect(mockPersist).toHaveBeenCalledWith(expect.objectContaining({ lines: [], allowEmptyReplace: true }));
   });
 });

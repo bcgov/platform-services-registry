@@ -1,10 +1,10 @@
-import KcAdminClient from '@keycloak/keycloak-admin-client';
-import GroupRepresentation from '@keycloak/keycloak-admin-client/lib/defs/groupRepresentation';
+import KcAdminClient, { NetworkError } from '@keycloak/keycloak-admin-client';
 import { Credentials } from '@keycloak/keycloak-admin-client/lib/utils/auth';
 import _compact from 'lodash-es/compact';
 import _kebabCase from 'lodash-es/kebabCase';
 import _startCase from 'lodash-es/startCase';
 import _uniq from 'lodash-es/uniq';
+import { z } from 'zod';
 import {
   AWS_ROLES_BASE_URL,
   AWS_ROLES_REALM_NAME,
@@ -12,10 +12,24 @@ import {
   AWS_ROLES_CLIENT_SECRET,
   AWS_ROLES_IDENTITY_PROVIDER,
 } from '@/config';
-import { logger } from '@/core/logging';
 import { getUser } from '@/services/msgraph';
+import type { MsGraphAppUser } from '@/types/user';
 
 const PROJECT_GROUP = 'Project Team Groups';
+
+export const LICENCE_PLATE_REGEX = /^[a-z0-9]{6}$/i;
+
+export const licencePlateSchema = z.string().regex(LICENCE_PLATE_REGEX, 'Invalid licence plate');
+
+const UPN_REGEX = /^[a-z0-9._+'#-]+@[a-z0-9.-]+\.[a-z]{2,}$/i;
+
+export function isValidUserPrincipalName(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.includes('..')) return false;
+  return UPN_REGEX.test(trimmed);
+}
+
+export const userPrincipalNameSchema = z.string().trim().refine(isValidUserPrincipalName, 'Invalid userPrincipalName');
 
 export interface User {
   id: string;
@@ -24,7 +38,7 @@ export interface User {
   email: string;
 }
 
-interface UsersTotal {
+export interface UsersTotal {
   users: User[];
   groupId: string;
   total: number;
@@ -40,7 +54,7 @@ interface PaginationOptions {
   pageSize: number;
 }
 
-const kcAdminClient = new KcAdminClient({
+export const kcAdminClient = new KcAdminClient({
   baseUrl: AWS_ROLES_BASE_URL,
   realmName: AWS_ROLES_REALM_NAME,
 });
@@ -110,86 +124,87 @@ const roleToGroupName = (role: string): string => {
   return role.replace(/\s/g, '') + 's';
 };
 
-export const getMembersByGroupId = async (groupId: string): Promise<User[]> => {
-  await kcAdminClient.auth(credentials);
-  const members = await kcAdminClient.groups.listMembers({ id: groupId });
-  return members as User[];
-};
-
-// See https://www.keycloak.org/docs-api/21.1.0/rest-api/index.html#_getusers
-export const getUserIdByEmail = async (email: string): Promise<string | undefined> => {
-  await kcAdminClient.auth(credentials);
-  const users: any[] = await kcAdminClient.users.find({ exact: true, email });
-  return users.length > 0 ? users[0].id : undefined;
-};
-
-export const addUserToGroup = async (userId: string, groupId: string) => {
-  await kcAdminClient.auth(credentials);
-  await kcAdminClient.users.addToGroup({ id: userId, groupId: groupId });
-};
-
-export const createKeyCloakUser = async (userPrincipalName: string) => {
-  try {
-    const appUser = await getUser(userPrincipalName);
-    if (!appUser) {
-      logger.error(`createKeyCloakUser: user not found with ${userPrincipalName}`);
-      return;
-    }
-
-    const userIdirGuid = appUser.idirGuid.toLowerCase();
-    await kcAdminClient.auth(credentials);
-    const userRes = await kcAdminClient.users.create({
-      email: appUser.email,
-      username: `${userIdirGuid}@${AWS_ROLES_IDENTITY_PROVIDER}`,
-      enabled: true,
-      firstName: appUser.firstName,
-      lastName: appUser.lastName,
-    });
-
-    await kcAdminClient.users.addToFederatedIdentity({
-      id: userRes.id!,
-      federatedIdentityId: AWS_ROLES_IDENTITY_PROVIDER,
-      federatedIdentity: {
-        identityProvider: AWS_ROLES_IDENTITY_PROVIDER,
-        userId: `${userIdirGuid}@${AWS_ROLES_IDENTITY_PROVIDER}`,
-        userName: `${userIdirGuid}@${AWS_ROLES_IDENTITY_PROVIDER}`,
-      },
-    });
-  } catch (error) {
-    logger.error('createKeyCloakUser:', error);
+async function listAllPages<T>(fetchPage: (first: number, max: number) => Promise<T[]>): Promise<T[]> {
+  const results: T[] = [];
+  const max = 100;
+  for (let first = 0; ; first += max) {
+    const page = await fetchPage(first, max);
+    results.push(...page);
+    if (page.length < max) return results;
   }
-};
+}
+
+async function getMembersByGroupId(groupId: string): Promise<User[]> {
+  await kcAdminClient.auth(credentials);
+  const members = await listAllPages((first, max) => kcAdminClient.groups.listMembers({ id: groupId, first, max }));
+  return members as User[];
+}
+
+async function findLinkedUser(email: string, federatedUsername: string) {
+  const users = await kcAdminClient.users.find({ exact: true, email });
+  if (!users.length) return undefined;
+  const id = users[0].id;
+  if (!id || users.length !== 1) throw new Error('Ambiguous Keycloak user');
+
+  // A matching email alone is insufficient, including during concurrent provisioning.
+  const identities = await kcAdminClient.users.listFederatedIdentities({ id });
+  const linked = identities.some(
+    (identity) => identity.identityProvider === AWS_ROLES_IDENTITY_PROVIDER && identity.userId === federatedUsername,
+  );
+  if (!linked) throw new Error('Keycloak identity is not linked to the selected user');
+  return id;
+}
+
+async function resolveKeycloakUser(user: MsGraphAppUser) {
+  const username = `${user.idirGuid.toLowerCase()}@${AWS_ROLES_IDENTITY_PROVIDER}`;
+  const existingId = await findLinkedUser(user.email, username);
+  if (existingId) return existingId;
+
+  let id: string;
+  try {
+    ({ id } = await kcAdminClient.users.create({
+      email: user.email,
+      username,
+      enabled: true,
+      firstName: user.firstName,
+      lastName: user.lastName,
+    }));
+  } catch (error) {
+    if (!(error instanceof NetworkError) || error.response.status !== 409) throw error;
+    const concurrentId = await findLinkedUser(user.email, username);
+    if (!concurrentId) throw error;
+    return concurrentId;
+  }
+
+  if (!id) throw new Error('Missing Keycloak user id');
+  await kcAdminClient.users.addToFederatedIdentity({
+    id,
+    federatedIdentityId: AWS_ROLES_IDENTITY_PROVIDER,
+    federatedIdentity: { identityProvider: AWS_ROLES_IDENTITY_PROVIDER, userId: username, userName: username },
+  });
+  return id;
+}
 
 export const removeUserFromGroup = async (userId: string, groupId: string) => {
   await kcAdminClient.auth(credentials);
   await kcAdminClient.users.delFromGroup({ id: userId, groupId: groupId });
 };
 
-async function findParentGroup(groupName = PROJECT_GROUP) {
+async function findParentGroup() {
   await kcAdminClient.auth(credentials);
-  const groups = await kcAdminClient.groups.find({ search: groupName });
-
-  if (groups.length === 0) return null;
-  return groups.find((group) => group.name === groupName);
+  const groups = await kcAdminClient.groups.find({ search: PROJECT_GROUP, exact: true });
+  return groups.find(
+    (group) => group.name === PROJECT_GROUP && !group.parentId && (!group.path || group.path === `/${PROJECT_GROUP}`),
+  );
 }
 
-async function listSubGroups({ parentId, search }: { parentId: string; search?: string }) {
-  const subGroups: GroupRepresentation[] = [];
-
-  const max = 100;
-  let first = 0;
-
-  while (true) {
-    const groups = await kcAdminClient.groups.listSubGroups({ parentId, search, first, max });
-    subGroups.push(...groups);
-    if (groups.length < max) break;
-    first += 1;
-  }
-
-  return subGroups;
+export function listSubGroups({ parentId, search }: { parentId: string; search?: string }) {
+  return listAllPages((first, max) => kcAdminClient.groups.listSubGroups({ parentId, search, first, max }));
 }
 
-async function getProductRoleGroups(licencePlate: string) {
+export async function getProductRoleGroups(licencePlate: string) {
+  if (!LICENCE_PLATE_REGEX.test(licencePlate)) return [];
+
   const projectTeamGroup = await findParentGroup();
   if (!projectTeamGroup?.id) return [];
   if (projectTeamGroup.subGroupCount === 0) return [];
@@ -199,12 +214,25 @@ async function getProductRoleGroups(licencePlate: string) {
     search: licencePlate,
   });
 
-  const productGroup = projectTeamSubGroups.find((group) => group.name?.startsWith(licencePlate));
-  if (!productGroup?.id) return [];
+  const normalizedPlate = licencePlate.toLowerCase();
+  const matches = projectTeamSubGroups.filter((group) => {
+    const name = group.name?.toLowerCase();
+    return name === normalizedPlate || name?.startsWith(`${normalizedPlate}-`);
+  });
+  if (matches.length !== 1) return [];
+  const [productGroup] = matches;
+  if (!productGroup.id) return [];
   if (productGroup.subGroupCount === 0) return [];
 
   const productSubGroups = await listSubGroups({ parentId: productGroup.id });
   return productSubGroups ?? [];
+}
+
+export async function isValidProductRoleGroup(licencePlate: string, groupId: string): Promise<boolean> {
+  if (!groupId || !LICENCE_PLATE_REGEX.test(licencePlate)) return false;
+
+  const productRoleGroups = await getProductRoleGroups(licencePlate);
+  return productRoleGroups.some((group) => group.id === groupId);
 }
 
 export async function getSubGroupMembersByLicencePlateAndName(
@@ -240,15 +268,19 @@ export async function getSubGroupMembersByLicencePlateAndName(
 }
 
 export async function addUserToGroupByEmail(userPrincipalName: string, userEmail: string, groupId: string) {
-  let userId = await getUserIdByEmail(userEmail);
-
-  if (!userId) {
-    await createKeyCloakUser(userPrincipalName);
-    userId = await getUserIdByEmail(userEmail);
-    if (userId) await addUserToGroup(userId, groupId);
-  } else if (userId) {
-    await addUserToGroup(userId, groupId);
+  const trimmedUpn = userPrincipalName.trim();
+  if (!isValidUserPrincipalName(trimmedUpn)) {
+    throw new Error('Invalid userPrincipalName');
   }
+
+  const user = await getUser(trimmedUpn);
+  if (!user?.idirGuid || !user.email) throw new Error('Unable to verify directory user');
+  if (user.email !== userEmail.trim().toLowerCase()) return false;
+
+  await kcAdminClient.auth(credentials);
+  const id = await resolveKeycloakUser(user);
+  await kcAdminClient.users.addToGroup({ id, groupId });
+  return true;
 }
 
 export async function getGroupsNamesByLicencePlate(licencePlate: string) {

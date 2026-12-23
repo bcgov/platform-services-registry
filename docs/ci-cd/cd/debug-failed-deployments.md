@@ -46,3 +46,25 @@ This error usually occurs when multiple Helm operations—install, upgrade, or r
     ```bash
     helm status pltsvc
     ```
+
+## Rolling back to a release from before the network policy hardening
+
+Releases from the network policy hardening onward only let labelled pods reach MongoDB. Helm runs the
+target revision's `pre-rollback` hooks (database backup, Prisma and data migrations) before it restores
+that revision's network policies. Hook pods from older revisions don't have those labels, so they can't
+reach MongoDB, the hooks fail, and the rollback stops.
+
+To roll back past that change:
+
+1. Confirm a recent database backup exists. The `pltsvc-db-backup` deployment takes them on a schedule.
+2. Roll back without hooks. The OCP UI can't do this, so use the CLI:
+
+    ```bash
+    helm rollback pltsvc <revision_number> --no-hooks
+    ```
+
+    The older revision's network policies are restored as part of the rollback.
+
+3. Verify the release with `helm status pltsvc` and check that the app pods are ready.
+
+Rollbacks between revisions that both include the hardening don't need `--no-hooks`.

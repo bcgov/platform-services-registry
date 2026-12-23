@@ -80,5 +80,5 @@ mailpit:
   enabled: true
 
   route:
-    enabled: true
+    enabled: false
     host: dev-pltsvc-mailpit.apps.silver.devops.gov.bc.ca

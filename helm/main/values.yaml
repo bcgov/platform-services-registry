@@ -23,8 +23,6 @@ global:
     "SECURE_HEADERS": "true"
     "AUTH_TRUST_HOST": "true"
 
-  serviceAccountName: 101ed4-vault
-
 nameOverride: pltsvc
 fullnameOverride: pltsvc
 
@@ -32,6 +30,7 @@ serviceAccountName:
 
 app:
   enabled: true
+  serviceAccountName: 101ed4-vault
   image:
     pullPolicy: IfNotPresent
 
@@ -104,7 +103,7 @@ mongodb:
   image:
     registry: ghcr.io
     repository: bcgov/bitnami-mongodb
-    tag: 9.0.8
+    tag: 9.0.9
     digest: ""
 
   architecture: replicaset
@@ -130,6 +129,9 @@ mongodb:
   containerSecurityContext:
     enabled: false
 
+  networkPolicy:
+    enabled: false
+
   arbiter:
     enabled: true
     image:
@@ -144,6 +146,7 @@ mongodb:
 
 backup:
   enabled: true
+  serviceAccountName: 101ed4-vault
   cronExpression: 0 1 * * *
   storageSize: 10Gi
   rocketchatPrefix:
@@ -152,7 +155,7 @@ nats:
   enabled: false
   image:
     repository: nats
-    tag: 2.15.3
+    tag: 2.15.4
     pullPolicy: IfNotPresent
 
   nameOverride: pltsvc-mock-nats
@@ -165,6 +168,7 @@ nats:
 
 nats-provision:
   enabled: false
+  serviceAccountName: 101ed4-vault
   image:
     pullPolicy: IfNotPresent
 
@@ -186,6 +190,7 @@ nats-provision:
 
 weasyprint:
   enabled: false
+  serviceAccountName: pltsvc-weasyprint
 
   image:
     pullPolicy: IfNotPresent
@@ -194,15 +199,18 @@ weasyprint:
   fullnameOverride: weasyprint
 
 mailpit:
-  enabled: true
+  enabled: false
   image:
     pullPolicy: IfNotPresent
+
+  route:
+    enabled: false
 
   nameOverride: pltsvc-mailpit
   fullnameOverride: pltsvc-mailpit
 
 ches-mock:
-  enabled: true
+  enabled: false
   image:
     tag: latest
     pullPolicy: Always

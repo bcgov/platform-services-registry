@@ -5,16 +5,14 @@ import { NextRequest, NextResponse } from 'next/server';
 import { Session, PermissionsKey } from 'next-auth';
 import { getServerSession } from 'next-auth/next';
 import { z, TypeOf, ZodType } from 'zod';
-import { AUTH_SERVER_URL, AUTH_RELM, IS_LOCAL, IS_TEST } from '@/config';
+import { AUTH_SERVER_URL, AUTH_RELM } from '@/config';
 import { GlobalRole } from '@/constants';
 import { authOptions, generateSession } from '@/core/auth-options';
 import { findUser } from '@/services/keycloak/app-realm';
 import { checkArrayStringCondition, parseQueryString } from '@/utils/js';
-import { verifyKeycloakJwtTokenSafe, parseKeycloakJwtTokenSafe } from '@/utils/node';
+import { verifyKeycloakJwtTokenSafe } from '@/utils/node';
 import { logger } from './logging';
 import { BadRequestResponse, UnauthorizedResponse, InternalServerErrorResponse } from './responses';
-
-const verifyKeycloakJwtToken = IS_LOCAL || IS_TEST ? parseKeycloakJwtTokenSafe : verifyKeycloakJwtTokenSafe;
 
 interface HandlerProps<TPathParams, TQueryParams, TBody> {
   roles?: string[];
@@ -68,91 +66,88 @@ function createApiHandler<
         let session = await getServerSession(authOptions);
         let jwtData!: any;
 
-        if (!session) {
-          if (keycloakOauth2) {
-            const bearerToken = req.headers.get('authorization');
-            if (!bearerToken) {
-              return UnauthorizedResponse('not allowed to perform the task');
+        if (session?.requiresRelogin) {
+          const requiresAuth = Boolean(roles?.length || permissions?.length || keycloakOauth2 || useServiceAccount);
+          if (requiresAuth) return UnauthorizedResponse('session requires relogin');
+          // Public routes (such as /api/info) treat a stale cookie as signed out.
+          session = null;
+        }
+
+        const needsServiceAccount = !session && useServiceAccount && !keycloakOauth2;
+        if (keycloakOauth2 || needsServiceAccount) {
+          const bearerToken = req.headers.get('authorization');
+          if (!bearerToken) return UnauthorizedResponse();
+
+          jwtData = await verifyKeycloakJwtTokenSafe({
+            jwtToken: bearerToken,
+            authUrl: keycloakOauth2?.authUrl ?? AUTH_SERVER_URL,
+            realm: keycloakOauth2?.realm ?? AUTH_RELM,
+            authorizedPresenter: keycloakOauth2?.clientId,
+            requiredClaims: keycloakOauth2 ? keycloakOauth2.requiredClaims : ['service_account_type'],
+          });
+
+          if (!jwtData) return UnauthorizedResponse('token verification failed: missing or invalid claims');
+        }
+
+        if (needsServiceAccount) {
+          const saType = jwtData.service_account_type;
+
+          if (saType === 'user') {
+            const kcUserId = jwtData['kc-userid'];
+            if (typeof kcUserId !== 'string' || !kcUserId.trim())
+              return UnauthorizedResponse("token missing required 'kc-userid' claim");
+
+            const kcUser = await findUser(kcUserId);
+
+            if (kcUser?.enabled !== true) {
+              return UnauthorizedResponse('keycloak user not found or disabled');
             }
 
-            const { authUrl = AUTH_SERVER_URL, realm = AUTH_RELM, clientId, requiredClaims } = keycloakOauth2;
+            const rawGuid = kcUser.attributes?.idir_guid;
+            const idirGuid = Array.isArray(rawGuid) ? rawGuid[0] : rawGuid;
+            if (typeof idirGuid !== 'string' || !idirGuid.trim())
+              return UnauthorizedResponse('missing service account owner');
 
-            jwtData = await verifyKeycloakJwtToken({
-              jwtToken: bearerToken,
-              authUrl,
-              realm,
-              authorizedPresenter: clientId,
-              requiredClaims,
+            session = await generateSession({
+              session: {} as Session,
+              token: {
+                idirGuid,
+                email: kcUser.email,
+              },
+              userSession: {
+                roles: kcUser.authRoleNames.concat(GlobalRole.ServiceAccount),
+                idirGuid,
+                teams: [],
+                sub: kcUserId,
+                accessToken: '',
+                refreshToken: '',
+                idToken: '',
+              },
             });
-
-            if (!jwtData) {
-              return UnauthorizedResponse('token verification failed: missing or invalid claims');
+            if (session.requiresRelogin) {
+              return UnauthorizedResponse('invalid service account owner');
             }
-          } else if (useServiceAccount) {
-            const bearerToken = req.headers.get('authorization');
-            if (!bearerToken) {
-              return UnauthorizedResponse('not allowed to perform the task');
-            }
+          } else if (saType === 'team') {
+            const rolesStr = typeof jwtData.roles === 'string' ? jwtData.roles : '';
+            const rolesArr: string[] = _uniq(_compact(rolesStr.split(',').map(_trim)));
 
-            jwtData = await verifyKeycloakJwtToken({
-              jwtToken: bearerToken,
-              authUrl: AUTH_SERVER_URL,
-              realm: AUTH_RELM,
-              requiredClaims: ['service_account_type'],
+            session = await generateSession({
+              session: {} as Session,
+              token: {
+                email: '',
+              },
+              userSession: {
+                roles: rolesArr.concat(GlobalRole.ServiceAccount),
+                idirGuid: '',
+                teams: [],
+                sub: '',
+                accessToken: '',
+                refreshToken: '',
+                idToken: '',
+              },
             });
-
-            if (!jwtData) {
-              return UnauthorizedResponse('token verification failed: missing or invalid claims');
-            }
-
-            const saType = jwtData.service_account_type;
-
-            if (saType === 'user') {
-              const kcUserId = jwtData['kc-userid'];
-              if (!kcUserId) return UnauthorizedResponse("token missing required 'kc-userid' claim");
-
-              const kcUser = await findUser(kcUserId);
-
-              if (!kcUser) return BadRequestResponse('keycloak user not found');
-
-              session = await generateSession({
-                session: {} as Session,
-                token: {
-                  idirGuid: kcUser.attributes?.idir_guid,
-                  email: kcUser.email,
-                },
-                userSession: {
-                  roles: kcUser.authRoleNames.concat(GlobalRole.ServiceAccount),
-                  idirGuid: kcUser.attributes?.idir_guid,
-                  teams: [],
-                  sub: kcUserId,
-                  accessToken: '',
-                  refreshToken: '',
-                  idToken: '',
-                },
-              });
-            } else if (saType === 'team') {
-              const rolesStr = jwtData.roles;
-              const rolesArr: string[] = _uniq(_compact(rolesStr.split(',').map(_trim)));
-
-              session = await generateSession({
-                session: {} as Session,
-                token: {
-                  email: '',
-                },
-                userSession: {
-                  roles: rolesArr.concat(GlobalRole.ServiceAccount),
-                  idirGuid: '',
-                  teams: [],
-                  sub: '',
-                  accessToken: '',
-                  refreshToken: '',
-                  idToken: '',
-                },
-              });
-            } else {
-              return UnauthorizedResponse('invalid service account type');
-            }
+          } else {
+            return UnauthorizedResponse('invalid service account type');
           }
         }
 

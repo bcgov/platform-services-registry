@@ -10,15 +10,92 @@ import { AppUser } from '@/types/user';
 interface Props {
   open: boolean;
   setOpen: React.Dispatch<React.SetStateAction<boolean>>;
-  setUserPrincipalName: React.Dispatch<React.SetStateAction<string>>;
-  setUserEmail: React.Dispatch<React.SetStateAction<string>>;
+  onAdd: (user: AppUser) => void;
 }
 
-export default function AddUserModal({ open, setOpen, setUserPrincipalName, setUserEmail }: Props) {
+interface UserOptionsProps {
+  isLoading: boolean;
+  error: Error | null;
+  people: AppUser[] | undefined;
+  query: string;
+}
+
+function formatUserField(value: string | undefined, confirm: boolean): string {
+  if (value) {
+    return value;
+  }
+  return confirm ? 'Not Found' : '';
+}
+
+function getUserMinistry(selected: AppUser | null, confirm: boolean): string {
+  if (!selected) {
+    return 'Not Found';
+  }
+  if (!selected.displayName) {
+    return '';
+  }
+  const ministry = parseMinistryFromDisplayName(selected.displayName);
+  if (ministry !== '') {
+    return ministry;
+  }
+  return confirm ? 'Not Found' : '';
+}
+
+function UserComboboxOption({ user }: Readonly<{ user: AppUser }>) {
+  return (
+    <Combobox.Option
+      className={({ active }) =>
+        `relative cursor-default select-none py-2 pl-10 pr-4 ${active ? 'bg-teal-600 text-white' : 'text-gray-900'}`
+      }
+      value={user}
+    >
+      {({ selected: sel, active }) => (
+        <>
+          <span className={`block truncate ${sel ? 'font-medium' : 'font-normal'}`}>{user?.email}</span>
+          {sel && (
+            <span
+              className={`absolute inset-y-0 left-0 flex items-center pl-3 ${active ? 'text-white' : 'text-teal-600'}`}
+            >
+              <IconCheck className="inline-block" aria-hidden="true" />
+            </span>
+          )}
+        </>
+      )}
+    </Combobox.Option>
+  );
+}
+
+function UserOptions({ isLoading, error, people, query }: Readonly<UserOptionsProps>) {
+  if (isLoading) {
+    return <div className="relative cursor-default select-none py-2 px-4 text-gray-700">Loading...</div>;
+  }
+  if (error) {
+    return <div className="relative cursor-default select-none py-2 px-4 text-gray-700">Error fetching data.</div>;
+  }
+  if (people?.length === 0 && query !== '') {
+    return (
+      <div className="relative cursor-default select-none py-2 px-4 text-gray-700">
+        No IDIR linked email address found.
+      </div>
+    );
+  }
+  if (!people) {
+    return null;
+  }
+  return (
+    <>
+      {people.map((user) => (
+        <UserComboboxOption key={user?.email} user={user} />
+      ))}
+    </>
+  );
+}
+
+export default function AddUserModal({ open, setOpen, onAdd }: Readonly<Props>) {
   const [query, setQuery] = useState<string>('');
   const [selected, setSelected] = useState<AppUser | null>(null);
 
-  const [confirm, setConfirm] = useState(false);
+  const confirm = !!selected;
 
   const {
     data: people,
@@ -27,44 +104,30 @@ export default function AddUserModal({ open, setOpen, setUserPrincipalName, setU
   } = useQuery<AppUser[], Error>({
     queryKey: ['people', query],
     queryFn: () => listUsersByEmail(query || ''),
-    enabled: !!query,
+    enabled: open && !!query && !selected,
   });
 
   const autocompleteOnChangeHandler = (value: AppUser | null) => {
-    if (value) {
-      setSelected(value);
-      setQuery(value.email);
-      setConfirm(true);
-    } else {
-      setSelected(null);
-      setConfirm(false);
-    }
+    setSelected(value);
+    if (value) setQuery(value.email);
   };
 
-  const parseMinistry = (displayName: string): string => {
-    const localDisplayName = parseMinistryFromDisplayName(displayName);
-    return displayName ? (localDisplayName !== '' ? localDisplayName : confirm ? 'Not Found' : '') : '';
+  const close = () => {
+    setSelected(null);
+    setQuery('');
+    setOpen(false);
   };
 
   const handleAddUserBtn = () => {
     if (selected) {
-      setUserPrincipalName(selected.upn);
-      setUserEmail(selected.email);
+      onAdd(selected);
     }
-    setSelected(null);
-    setOpen(false);
+    close();
   };
 
   return (
     <Transition.Root show={open} as={Fragment}>
-      <Dialog
-        as="div"
-        className="relative z-10"
-        onClose={() => {
-          setOpen(false);
-          setConfirm(false);
-        }}
-      >
+      <Dialog as="div" className="relative z-10" onClose={close}>
         <Transition.Child
           as={Fragment}
           enter="ease-out duration-300"
@@ -105,7 +168,10 @@ export default function AddUserModal({ open, setOpen, setUserPrincipalName, setU
                       <Combobox.Input
                         autoComplete="xyz"
                         displayValue={(user: AppUser | null) => user?.email ?? ''}
-                        onChange={(event) => setQuery(event.target.value)}
+                        onChange={(event) => {
+                          setSelected(null);
+                          setQuery(event.target.value);
+                        }}
                         placeholder={'Enter email'}
                         value={query}
                         className="min-w-full"
@@ -118,68 +184,19 @@ export default function AddUserModal({ open, setOpen, setUserPrincipalName, setU
                       leaveTo="opacity-0"
                     >
                       <Combobox.Options className="absolute mt-1 max-h-60 w-full overflow-auto rounded-md bg-white py-1 text-base shadow-lg ring-1 ring-black ring-opacity-5 focus:outline-hidden sm:text-sm">
-                        {isLoading ? (
-                          <div className="relative cursor-default select-none py-2 px-4 text-gray-700">Loading...</div>
-                        ) : error ? (
-                          <div className="relative cursor-default select-none py-2 px-4 text-gray-700">
-                            Error fetching data.
-                          </div>
-                        ) : people && people.length === 0 && query !== '' ? (
-                          <div className="relative cursor-default select-none py-2 px-4 text-gray-700">
-                            No IDIR linked email address found.
-                          </div>
-                        ) : (
-                          people &&
-                          people.map((user) => (
-                            <Combobox.Option
-                              key={user?.email}
-                              className={({ active }) =>
-                                `relative cursor-default select-none py-2 pl-10 pr-4 ${
-                                  active ? 'bg-teal-600 text-white' : 'text-gray-900'
-                                }`
-                              }
-                              value={user}
-                            >
-                              {({ selected: sel, active }) => (
-                                <>
-                                  <span className={`block truncate ${sel ? 'font-medium' : 'font-normal'}`}>
-                                    {user?.email}
-                                  </span>
-                                  {sel ? (
-                                    <span
-                                      className={`absolute inset-y-0 left-0 flex items-center pl-3 ${
-                                        active ? 'text-white' : 'text-teal-600'
-                                      }`}
-                                    >
-                                      <IconCheck className="inline-block" aria-hidden="true" />
-                                    </span>
-                                  ) : null}
-                                </>
-                              )}
-                            </Combobox.Option>
-                          ))
-                        )}
+                        <UserOptions isLoading={isLoading} error={error} people={people} query={query} />
                       </Combobox.Options>
                     </Transition>
                   </div>
                 </Combobox>
-                <UserInfoField
-                  name={'First name'}
-                  value={selected?.firstName ? selected.firstName : confirm ? 'Not Found' : ''}
-                />
-                <UserInfoField
-                  name={'Last name'}
-                  value={selected?.lastName ? selected.lastName : confirm ? 'Not Found' : ''}
-                />
-                <UserInfoField name={'Ministry'} value={selected ? parseMinistry(selected.displayName) : 'Not Found'} />
+                <UserInfoField name={'First name'} value={formatUserField(selected?.firstName, confirm)} />
+                <UserInfoField name={'Last name'} value={formatUserField(selected?.lastName, confirm)} />
+                <UserInfoField name={'Ministry'} value={getUserMinistry(selected, confirm)} />
                 <div className="mt-5 sm:mt-6 sm:grid sm:grid-flow-row-dense sm:grid-cols-2 sm:gap-3">
                   <button
                     type="button"
                     className="px-12 rounded-md bg-white tracking-[.2em] py-2.5 text-sm text-bcblue shadow-xs ring-1 ring-inset ring-bcblue hover:bg-gray-50 mr-4"
-                    onClick={() => {
-                      setOpen(false);
-                      setConfirm(false);
-                    }}
+                    onClick={close}
                   >
                     CANCEL
                   </button>

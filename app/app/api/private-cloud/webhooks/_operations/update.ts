@@ -1,6 +1,6 @@
 import { Session } from 'next-auth';
 import { TypeOf } from 'zod';
-import { OkResponse } from '@/core/responses';
+import { NotFoundResponse, OkResponse, UnauthorizedResponse } from '@/core/responses';
 import { models } from '@/services/db';
 import { PrivateCloudProductWebhookBody } from '@/validation-schemas/private-cloud';
 import { putPathParamSchema } from '../[licencePlate]/schema';
@@ -15,11 +15,17 @@ export default async function updateOp({
   pathParams: TypeOf<typeof putPathParamSchema>;
 }) {
   const { licencePlate } = pathParams;
+  const result = await models.privateCloudProductWebhook.upsertByLicencePlate({ licencePlate, data: body }, session);
 
-  const { data: webhook } = await models.privateCloudProductWebhook.upsert(
-    { where: { licencePlate }, update: body, create: { ...body, licencePlate } },
-    session,
-  );
+  if (result.status === 'not_found') {
+    return session.permissions.editPrivateProductWebhook
+      ? NotFoundResponse('Private Cloud product not found')
+      : UnauthorizedResponse();
+  }
 
-  return OkResponse(webhook);
+  if (result.status === 'forbidden') {
+    return UnauthorizedResponse();
+  }
+
+  return OkResponse(result.data);
 }

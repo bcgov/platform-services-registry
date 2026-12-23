@@ -3,6 +3,7 @@ import { NextRequest } from 'next/server';
 import { GlobalRole } from '@/constants';
 import prisma from '@/core/prisma';
 import { createSamplePrivateCloudProductData } from '@/helpers/mock-resources';
+import { SERVICE_ACCOUNT_DATA } from '@/jest.mock';
 import { DecisionStatus, ProjectStatus, RequestType } from '@/prisma/client';
 import { mockSessionByRole, mockTeamServiceAccount } from '@/services/api-test/core';
 import { createPrivateCloudProduct } from '@/services/api-test/private-cloud/products';
@@ -21,13 +22,6 @@ const createSyncRequest = (repositories: unknown, token?: string) =>
     },
     body: JSON.stringify(repositories),
   });
-
-const createGitOpsToken = () => {
-  const header = Buffer.from(JSON.stringify({ alg: 'none', typ: 'JWT' })).toString('base64url');
-  const payload = Buffer.from(JSON.stringify({ azp: 'registry-gitops-ci' })).toString('base64url');
-
-  return `${header}.${payload}.`;
-};
 
 const createProvisionedProduct = async () => {
   await mockSessionByRole(GlobalRole.Admin);
@@ -68,7 +62,8 @@ const createProvisionedProduct = async () => {
 const syncRepositories = async (repositories: string[]) => {
   await mockSessionByRole();
 
-  return POST(createSyncRequest(repositories, createGitOpsToken()), {});
+  SERVICE_ACCOUNT_DATA.jwtData = { azp: 'registry-gitops-ci' };
+  return POST(createSyncRequest(repositories, 'mock-gitops-token'), {});
 };
 
 describe('API: Sync Private Cloud GitOps Repositories', () => {
@@ -296,9 +291,7 @@ describe('API: Sync Private Cloud GitOps Repositories', () => {
   });
 
   it('should reject an invalid GitOps repository name', async () => {
-    await mockSessionByRole(GlobalRole.Admin);
-
-    const response = await POST(createSyncRequest(['tenant-gitops-NOT-VALID']), {});
+    const response = await syncRepositories(['tenant-gitops-NOT-VALID']);
 
     expect(response.status).toBe(400);
   });

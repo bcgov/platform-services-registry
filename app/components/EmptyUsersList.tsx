@@ -8,7 +8,7 @@ export default function EmptyBody({
   setOpenAddUser,
 }: {
   userRole: string;
-  setOpenAddUser: React.Dispatch<React.SetStateAction<boolean>>;
+  setOpenAddUser?: React.Dispatch<React.SetStateAction<boolean>>;
 }) {
   const pathname = usePathname();
 
@@ -29,9 +29,7 @@ export default function EmptyBody({
       <span className="text-lg font-extralight text-mediumgrey mt-2">
         You currently have no users for {userRole} role
       </span>
-      <div className="pt-6">
-        <AddUserButton setOpenAddUser={setOpenAddUser} />
-      </div>
+      <div className="pt-6">{setOpenAddUser && <AddUserButton setOpenAddUser={setOpenAddUser} />}</div>
     </div>
   );
 }

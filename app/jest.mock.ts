@@ -3,8 +3,9 @@ export const SERVICE_ACCOUNT_DATA = {
 
   user: null as {
     email: string;
+    enabled?: boolean;
     authRoleNames: string[];
-    attributes: { idir_guid: string };
+    attributes: { idir_guid: string | string[] };
   } | null,
 
   team: null as { roles: string[] } | null,
