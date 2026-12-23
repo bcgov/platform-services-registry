@@ -15,6 +15,11 @@ inputs:
     description: OpenShift namespace
     required: true
 
+  certificate_authority_data:
+    description: Optional PEM-encoded Certificate Authority certificate for private CA clusters
+    required: false
+    default: ''
+
 runs:
   using: composite
   steps:
@@ -24,9 +29,20 @@ runs:
       oc: 4.13.3
 
   - name: Authenticate and set context
+    if: inputs.certificate_authority_data == ''
     uses: redhat-actions/oc-login@dfbd9912672664f9df2023c1c16e07bcf306043c
     with:
       openshift_server_url: ${{ inputs.openshift_server_url }}
       openshift_token: ${{ inputs.openshift_token }}
       namespace: ${{ inputs.namespace }}
-      insecure_skip_tls_verify: true
+      insecure_skip_tls_verify: false
+
+  - name: Authenticate and set context with custom CA
+    if: inputs.certificate_authority_data != ''
+    uses: redhat-actions/oc-login@dfbd9912672664f9df2023c1c16e07bcf306043c
+    with:
+      openshift_server_url: ${{ inputs.openshift_server_url }}
+      openshift_token: ${{ inputs.openshift_token }}
+      namespace: ${{ inputs.namespace }}
+      certificate_authority_data: ${{ inputs.certificate_authority_data }}
+      insecure_skip_tls_verify: false
