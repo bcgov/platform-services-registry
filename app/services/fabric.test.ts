@@ -55,7 +55,8 @@ const reportLookups = () => mockAdapter.mock.calls.filter(([config]) => config.m
 describe('generateReportEmbedToken', () => {
   beforeEach(() => {
     mockAdapter.mockReset();
-    mockGetClientCredentialsToken.mockClear();
+    mockGetClientCredentialsToken.mockReset();
+    mockGetClientCredentialsToken.mockResolvedValue('access-token');
   });
 
   it('shares one access token request and report lookup across concurrent calls', async () => {
@@ -84,9 +85,7 @@ describe('generateReportEmbedToken', () => {
     mockAdapter.mockImplementation(powerBiResponses);
     const { generateReportEmbedToken } = loadFabric();
 
-    await expect(generateReportEmbedToken('workspace-id', 'report-id')).rejects.toThrow(
-      'Fabric report lookup failed: lookup failed',
-    );
+    await expect(generateReportEmbedToken('workspace-id', 'report-id')).rejects.toThrow('Fabric report lookup failed');
     await expect(generateReportEmbedToken('workspace-id', 'report-id')).resolves.toMatchObject({
       embedToken: 'embed-token',
     });
@@ -98,7 +97,8 @@ describe('generateReportEmbedToken', () => {
 describe('validateFabricReportAccess', () => {
   beforeEach(() => {
     mockAdapter.mockReset();
-    mockGetClientCredentialsToken.mockClear();
+    mockGetClientCredentialsToken.mockReset();
+    mockGetClientCredentialsToken.mockResolvedValue('access-token');
   });
 
   it('requests a fresh access token and looks up every report, ignoring the caches', async () => {
@@ -117,11 +117,82 @@ describe('validateFabricReportAccess', () => {
     ]);
   });
 
+  it('does not invalidate the shared cached token used by generateReportEmbedToken', async () => {
+    mockAdapter.mockImplementation(powerBiResponses);
+    mockGetClientCredentialsToken.mockResolvedValueOnce('cached-live-token').mockResolvedValueOnce('fresh-check-token');
+    const { generateReportEmbedToken, validateFabricReportAccess } = loadFabric();
+
+    await generateReportEmbedToken('workspace-id', 'report-a');
+    await expect(validateFabricReportAccess(['report-check-1', 'report-check-2'])).resolves.toBe(true);
+    await generateReportEmbedToken('workspace-id', 'report-b');
+
+    expect(mockGetClientCredentialsToken).toHaveBeenCalledTimes(2);
+    const authHeaders = mockAdapter.mock.calls.map(([config]) => config.headers.Authorization);
+    expect(authHeaders).toEqual([
+      'Bearer cached-live-token',
+      'Bearer cached-live-token',
+      'Bearer fresh-check-token',
+      'Bearer fresh-check-token',
+      'Bearer cached-live-token',
+      'Bearer cached-live-token',
+    ]);
+  });
+
+  it('preserves the shared cached token when validateFabricReportAccess fails', async () => {
+    mockAdapter.mockImplementation(powerBiResponses);
+    mockGetClientCredentialsToken
+      .mockResolvedValueOnce('cached-live-token')
+      .mockRejectedValueOnce(new Error('transient entra outage'));
+    const { generateReportEmbedToken, validateFabricReportAccess } = loadFabric();
+
+    await generateReportEmbedToken('workspace-id', 'report-a');
+    await expect(validateFabricReportAccess(['report-check-1'])).rejects.toThrow('Fabric access token request failed');
+    await generateReportEmbedToken('workspace-id', 'report-b');
+
+    expect(mockGetClientCredentialsToken).toHaveBeenCalledTimes(2);
+    const authHeaders = mockAdapter.mock.calls.map(([config]) => config.headers.Authorization);
+    expect(authHeaders).toEqual([
+      'Bearer cached-live-token',
+      'Bearer cached-live-token',
+      'Bearer cached-live-token',
+      'Bearer cached-live-token',
+    ]);
+  });
+
   it('fails when a report is not configured or cannot be looked up', async () => {
-    mockAdapter.mockImplementation(() => Promise.reject(new Error('forbidden')));
+    mockAdapter.mockImplementation(() => Promise.reject(new Error('forbidden: Bearer sensitive-fresh-token')));
     const { validateFabricReportAccess } = loadFabric();
 
     await expect(validateFabricReportAccess(['report-a', ''])).resolves.toBe(false);
-    await expect(validateFabricReportAccess(['report-a'])).rejects.toThrow('forbidden');
+    await expect(validateFabricReportAccess(['report-a'])).rejects.toThrow(/^Fabric report lookup failed$/);
+  });
+
+  it('sanitizes Axios errors from report lookups so bearer tokens are not exposed', async () => {
+    const { AxiosError, AxiosHeaders } = jest.requireActual<typeof import('axios')>('axios');
+    mockGetClientCredentialsToken.mockResolvedValueOnce('sensitive-fresh-token');
+    mockAdapter.mockImplementationOnce((config: InternalAxiosRequestConfig) =>
+      Promise.reject(
+        new AxiosError('Request failed with status code 403', 'ERR_BAD_REQUEST', config, undefined, {
+          data: { error: { code: 'PowerBIEntityNotFound', message: config.headers.Authorization } },
+          status: 403,
+          statusText: 'Forbidden',
+          headers: new AxiosHeaders(),
+          config,
+        }),
+      ),
+    );
+    const { validateFabricReportAccess } = loadFabric();
+
+    let caught: unknown;
+    try {
+      await validateFabricReportAccess(['report-a']);
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(Error);
+    expect((caught as Error).message).toContain('Fabric report lookup failed: 403');
+    expect((caught as Error).message).not.toContain('sensitive-fresh-token');
+    expect(caught).not.toHaveProperty('config');
   });
 });

@@ -1,7 +1,7 @@
 {
   "name": "pltsvc",
   "description": "B.C. Government's Platform Product Registry",
-  "version": "0.90.0",
+  "version": "0.91.1",
   "private": true,
   "packageManager": "pnpm@12.28.0",
   "scripts": {

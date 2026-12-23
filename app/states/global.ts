@@ -19,6 +19,7 @@ export const { state: appState, useValtioState: useAppState } = createGlobalValt
     IS_PROD: boolean;
     BASE_URL: string;
     LOGOUT_URL: string;
+    LOGOUT_CLIENT_ID: string;
     TOKEN_URL: string;
     ORGANIZATIONS: Organization[];
     ORGANIZATION_OPTIONS: { value: string; label: string }[];
@@ -38,6 +39,7 @@ export const { state: appState, useValtioState: useAppState } = createGlobalValt
     IS_PROD: false,
     BASE_URL: '',
     LOGOUT_URL: '',
+    LOGOUT_CLIENT_ID: '',
     TOKEN_URL: '',
     ORGANIZATIONS: [],
     ORGANIZATION_OPTIONS: [],

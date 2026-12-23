@@ -1,7 +1,7 @@
 import { Session } from 'next-auth';
 import prisma from '@/core/prisma';
 import { getPrivateCloudProductContext } from '@/helpers/product';
-import { Prisma, PrivateCloudProductMemberRole } from '@/prisma/client';
+import { Prisma, PrivateCloudProductMemberRole, ProjectStatus } from '@/prisma/client';
 import { PrivateCloudProductWebhookDecorate } from '@/types/doc-decorate';
 import {
   PrivateCloudProductWebhookDetail,
@@ -11,68 +11,43 @@ import {
 } from '@/types/private-cloud';
 import { createSessionModel } from './core';
 
-async function baseFilter(session: Session) {
-  if (!session.isUser && !session.isServiceAccount) return false;
-  if (session.permissions.viewPrivateProductWebhook) return true;
+const webhookProductSelect = {
+  projectOwnerId: true,
+  primaryTechnicalLeadId: true,
+  secondaryTechnicalLeadId: true,
+  members: true,
+  organizationId: true,
+  status: true,
+} satisfies Prisma.PrivateCloudProductSelect;
 
-  const { user, organizationIds } = session;
+type WebhookProductContextSource = Prisma.PrivateCloudProductGetPayload<{
+  select: typeof webhookProductSelect;
+}>;
 
-  const productFilters: Prisma.PrivateCloudProductWhereInput[] = [
-    { projectOwnerId: user.id },
-    { primaryTechnicalLeadId: user.id },
-    { secondaryTechnicalLeadId: user.id },
-    {
-      members: {
-        some: {
-          userId: user.id,
-          roles: {
-            hasSome: [PrivateCloudProductMemberRole.EDITOR, PrivateCloudProductMemberRole.VIEWER],
-          },
-        },
-      },
-    },
-    { organizationId: { in: organizationIds.editor } },
-    { organizationId: { in: organizationIds.reader } },
-  ];
+type PrivateCloudProductWebhookUpsertData = Pick<
+  Prisma.PrivateCloudProductWebhookCreateInput,
+  'url' | 'secret' | 'username' | 'password'
+>;
 
-  const products = await prisma.privateCloudProduct.findMany({
-    where: { OR: productFilters },
-    select: { licencePlate: true },
-  });
-  const licencePlates = products.map((product) => product.licencePlate);
+type PrivateCloudProductWebhookByLicencePlateResult =
+  | { status: 'ok'; data: PrivateCloudProductWebhookDetailDecorated }
+  | { status: 'not_found'; data: null }
+  | { status: 'forbidden'; data: null };
 
-  const filter: Prisma.PrivateCloudProductWebhookWhereInput = { licencePlate: { in: licencePlates } };
-  return filter;
-}
-
-async function decorate<T extends PrivateCloudProductWebhookSimple | PrivateCloudProductWebhookDetail>(
-  doc: T,
+function getPrivateCloudProductWebhookPermissions(
+  product: WebhookProductContextSource | null,
   session: Session,
-) {
-  const { permissions } = session;
-  const decoratedDoc = doc as T & PrivateCloudProductWebhookDecorate;
-
-  const product = await prisma.privateCloudProduct.findUnique({
-    where: { licencePlate: doc.licencePlate },
-    select: {
-      projectOwnerId: true,
-      primaryTechnicalLeadId: true,
-      secondaryTechnicalLeadId: true,
-      members: true,
-      organizationId: true,
-    },
-  });
-
-  if (!product) {
-    decoratedDoc._permissions = {
+): PrivateCloudProductWebhookDecorate['_permissions'] {
+  if (!product || (!session.isUser && !session.isServiceAccount)) {
+    return {
       view: false,
       edit: false,
       delete: false,
     };
-
-    return decoratedDoc;
   }
 
+  const { permissions } = session;
+  const isActive = product.status === ProjectStatus.ACTIVE;
   const { isMaintainer, isViewer, isEditor, isMinistryReader, isMinistryEditor } = getPrivateCloudProductContext(
     product,
     session,
@@ -86,18 +61,209 @@ async function decorate<T extends PrivateCloudProductWebhookSimple | PrivateClou
     isMinistryReader ||
     isMinistryEditor;
 
-  const canEdit = permissions.editPrivateProductWebhook || isMaintainer || isEditor || isMinistryEditor;
+  const canEdit = isActive && (permissions.editPrivateProductWebhook || isMaintainer || isEditor || isMinistryEditor);
 
-  decoratedDoc._permissions = {
+  return {
     view: canView,
     edit: canEdit,
     delete: canEdit,
   };
+}
+
+function getAccessibleProductFilters(session: Session): Prisma.PrivateCloudProductWhereInput[] {
+  const { user, organizationIds } = session;
+  const productFilters: Prisma.PrivateCloudProductWhereInput[] = [];
+
+  if (organizationIds.editor.length > 0) {
+    productFilters.push({ organizationId: { in: organizationIds.editor } });
+  }
+
+  if (organizationIds.reader.length > 0) {
+    productFilters.push({ organizationId: { in: organizationIds.reader } });
+  }
+
+  if (user.id) {
+    productFilters.push(
+      { projectOwnerId: user.id },
+      { primaryTechnicalLeadId: user.id },
+      { secondaryTechnicalLeadId: user.id },
+      {
+        members: {
+          some: {
+            userId: user.id,
+            roles: {
+              hasSome: [PrivateCloudProductMemberRole.EDITOR, PrivateCloudProductMemberRole.VIEWER],
+            },
+          },
+        },
+      },
+    );
+  }
+
+  return productFilters;
+}
+
+function extractLicencePlateScope(
+  licencePlate: Prisma.PrivateCloudProductWebhookWhereInput['licencePlate'],
+): string | string[] | undefined {
+  if (typeof licencePlate === 'string') {
+    return licencePlate;
+  }
+
+  if (licencePlate && typeof licencePlate === 'object') {
+    if ('mode' in licencePlate && licencePlate.mode === 'insensitive') {
+      return undefined;
+    }
+
+    if ('equals' in licencePlate && typeof licencePlate.equals === 'string') {
+      return licencePlate.equals;
+    }
+
+    if ('in' in licencePlate && Array.isArray(licencePlate.in)) {
+      return licencePlate.in;
+    }
+  }
+
+  return undefined;
+}
+
+async function baseFilter(session: Session, where?: Prisma.PrivateCloudProductWebhookWhereInput) {
+  if (!session.isUser && !session.isServiceAccount) return false;
+  if (session.permissions.viewPrivateProductWebhook) return true;
+
+  const licencePlateScope = extractLicencePlateScope(where?.licencePlate);
+
+  if (typeof licencePlateScope === 'string') {
+    const product = await prisma.privateCloudProduct.findUnique({
+      where: { licencePlate: licencePlateScope },
+      select: webhookProductSelect,
+    });
+
+    return getPrivateCloudProductWebhookPermissions(product, session).view
+      ? ({ licencePlate: licencePlateScope } satisfies Prisma.PrivateCloudProductWebhookWhereInput)
+      : false;
+  }
+
+  const productFilters = getAccessibleProductFilters(session);
+  if (productFilters.length === 0) return false;
+
+  if (Array.isArray(licencePlateScope)) {
+    if (licencePlateScope.length === 0) return false;
+
+    const products = await prisma.privateCloudProduct.findMany({
+      where: { licencePlate: { in: licencePlateScope }, OR: productFilters },
+      select: { licencePlate: true },
+    });
+    const licencePlates = products.map((product) => product.licencePlate);
+
+    return licencePlates.length > 0 ? { licencePlate: { in: licencePlates } } : false;
+  }
+
+  const products = await prisma.privateCloudProduct.findMany({
+    where: { OR: productFilters },
+    select: { licencePlate: true },
+  });
+  const licencePlates = products.map((product) => product.licencePlate);
+  if (licencePlates.length === 0) return false;
+
+  const filter: Prisma.PrivateCloudProductWebhookWhereInput = { licencePlate: { in: licencePlates } };
+  return filter;
+}
+
+async function decorate<T extends PrivateCloudProductWebhookSimple | PrivateCloudProductWebhookDetail>(
+  doc: T,
+  session: Session,
+) {
+  const decoratedDoc = doc as T & PrivateCloudProductWebhookDecorate;
+
+  const product = doc.licencePlate
+    ? await prisma.privateCloudProduct.findUnique({
+        where: { licencePlate: doc.licencePlate },
+        select: webhookProductSelect,
+      })
+    : null;
+
+  decoratedDoc._permissions = getPrivateCloudProductWebhookPermissions(product, session);
 
   return decoratedDoc;
 }
 
-export const privateCloudProductWebhookModel = createSessionModel<
+async function getByLicencePlate(
+  licencePlate: string,
+  session: Session,
+): Promise<PrivateCloudProductWebhookByLicencePlateResult> {
+  if (!session.isUser && !session.isServiceAccount) {
+    return { status: 'forbidden', data: null };
+  }
+
+  const product = await prisma.privateCloudProduct.findUnique({
+    where: { licencePlate },
+    select: webhookProductSelect,
+  });
+
+  if (!product) {
+    return { status: 'not_found', data: null };
+  }
+
+  const permissions = getPrivateCloudProductWebhookPermissions(product, session);
+  if (!permissions.view) {
+    return { status: 'forbidden', data: null };
+  }
+
+  const webhook = await prisma.privateCloudProductWebhook.findUnique({
+    where: { licencePlate },
+  });
+
+  const data: PrivateCloudProductWebhookDetailDecorated = webhook
+    ? { ...webhook, _permissions: permissions }
+    : {
+        id: '',
+        licencePlate,
+        url: null,
+        secret: null,
+        username: null,
+        password: null,
+        _permissions: permissions,
+      };
+
+  return { status: 'ok', data };
+}
+
+async function upsertByLicencePlate(
+  { licencePlate, data }: { licencePlate: string; data: PrivateCloudProductWebhookUpsertData },
+  session: Session,
+): Promise<PrivateCloudProductWebhookByLicencePlateResult> {
+  if (!session.isUser && !session.isServiceAccount) {
+    return { status: 'forbidden', data: null };
+  }
+
+  const product = await prisma.privateCloudProduct.findUnique({
+    where: { licencePlate },
+    select: webhookProductSelect,
+  });
+
+  if (!product) {
+    return { status: 'not_found', data: null };
+  }
+
+  const permissions = getPrivateCloudProductWebhookPermissions(product, session);
+  if (!permissions.edit) {
+    return { status: 'forbidden', data: null };
+  }
+
+  const webhook = await prisma.privateCloudProductWebhook.upsert({
+    where: { licencePlate },
+    update: data,
+    create: { ...data, licencePlate },
+  });
+
+  return {
+    status: 'ok',
+    data: { ...webhook, _permissions: permissions },
+  };
+}
+
+const basePrivateCloudProductWebhookModel = createSessionModel<
   PrivateCloudProductWebhookSimple,
   PrivateCloudProductWebhookDetail,
   PrivateCloudProductWebhookSimpleDecorated,
@@ -111,3 +277,9 @@ export const privateCloudProductWebhookModel = createSessionModel<
   baseFilter,
   decorate,
 });
+
+export const privateCloudProductWebhookModel = {
+  ...basePrivateCloudProductWebhookModel,
+  getByLicencePlate,
+  upsertByLicencePlate,
+};

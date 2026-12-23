@@ -9,6 +9,7 @@ import {
   BASE_URL,
   AUTH_SERVER_URL,
   AUTH_RELM,
+  AUTH_RESOURCE,
 } from '@/config';
 import createApiHandler from '@/core/api-handler';
 import prisma from '@/core/prisma';
@@ -31,6 +32,7 @@ export const GET = apiHandler(async () => {
     IS_PROD,
     BASE_URL,
     LOGOUT_URL,
+    LOGOUT_CLIENT_ID: AUTH_RESOURCE,
     TOKEN_URL,
     ORGANIZATIONS: orgs,
   });

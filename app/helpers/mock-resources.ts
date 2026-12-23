@@ -1,6 +1,7 @@
 import { faker } from '@faker-js/faker';
 import jws from 'jws';
 import { buildRollingFiscalForecastMonths } from '@/components/public-cloud/forecast/forecast-grid-utils';
+import { TEAM_SA_PREFIX, USER_SA_PREFIX } from '@/constants';
 import { mockNoRoleUsers } from '@/helpers/mock-users';
 import { SERVICE_ACCOUNT_DATA } from '@/jest.mock';
 import { Prisma, Cluster } from '@/prisma/client';
@@ -150,11 +151,13 @@ export function getServiceAccountAuthHeader() {
   let payload = {};
   if (SERVICE_ACCOUNT_DATA.user) {
     payload = {
+      azp: SERVICE_ACCOUNT_DATA.jwtData?.azp ?? `${USER_SA_PREFIX}test`,
       service_account_type: 'user',
       'kc-userid': 'PLACEHOLDER',
     };
   } else if (SERVICE_ACCOUNT_DATA.team) {
     payload = {
+      azp: SERVICE_ACCOUNT_DATA.jwtData?.azp ?? `${TEAM_SA_PREFIX}test`,
       service_account_type: 'team',
       roles: SERVICE_ACCOUNT_DATA.team.roles.join(','),
     };

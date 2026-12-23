@@ -33,7 +33,7 @@ jest.mock('@/services/ches/core', () => ({
 
 jest.mock('@/utils/node', () => ({
   ...jest.requireActual('@/utils/node'),
-  parseKeycloakJwtTokenSafe: jest.fn(async () => SERVICE_ACCOUNT_DATA.jwtData),
+  verifyKeycloakJwtTokenSafe: jest.fn(async () => SERVICE_ACCOUNT_DATA.jwtData),
 }));
 
 jest.mock('@/services/ches/private-cloud', () => ({
@@ -54,6 +54,7 @@ jest.mock('@/services/keycloak/app-realm', () => ({
   findClient: jest.fn(async () => null),
   findUser: jest.fn(async () => SERVICE_ACCOUNT_DATA.user),
   findUsersByClientRole: jest.fn(async () => []),
+  listUsersByRoles: jest.fn(() => Promise.resolve({ users: [], usersByRole: {} })),
   findUserEmailsByAuthRole: jest.fn(async () => []),
 }));
 
@@ -137,6 +138,7 @@ export async function cleanUp() {
   await prisma.cloudCostForecast.deleteMany();
 
   // Delete projects
+  await prisma.privateCloudProductWebhook.deleteMany();
   await prisma.privateCloudProduct.deleteMany();
   await prisma.publicCloudProduct.deleteMany();
 

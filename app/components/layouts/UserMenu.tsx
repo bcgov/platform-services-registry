@@ -58,7 +58,10 @@ export default function UserMenu() {
 
   if (!session) return null;
   if (!session.user.id) {
-    signOut(appSnapshot.info.LOGOUT_URL, session.idToken);
+    // Wait for the app info (logout URL and client ID) before ending the Keycloak session.
+    if (appSnapshot.info.LOGOUT_URL) {
+      void signOut(appSnapshot.info.LOGOUT_URL, session.idToken, appSnapshot.info.LOGOUT_CLIENT_ID);
+    }
     return;
   }
 
@@ -174,7 +177,7 @@ export default function UserMenu() {
     {
       text: 'Sign Out',
       Icon: IconLogout,
-      onClick: () => signOut(appSnapshot.info.LOGOUT_URL, session.idToken),
+      onClick: () => signOut(appSnapshot.info.LOGOUT_URL, session.idToken, appSnapshot.info.LOGOUT_CLIENT_ID),
     },
   ];
 

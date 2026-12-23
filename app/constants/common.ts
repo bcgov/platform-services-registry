@@ -6,6 +6,7 @@ export const BCGOV_GUID_EXTENSION = 'extension_85cc52e9286540fcb1f97ed86114a0e5_
 export type BcgovGuidExtensionKey = typeof BCGOV_GUID_EXTENSION;
 
 export const TEAM_SA_PREFIX = 'z_pltsvc-tsa-';
+export const USER_SA_PREFIX = 'z_pltsvc-sa-';
 
 export const environmentShortNames = {
   development: 'dev',

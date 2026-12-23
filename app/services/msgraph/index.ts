@@ -5,6 +5,7 @@ import { MsUser, MsGraphAppUser } from '@/types/user';
 import { instance } from './axios';
 
 export function processMsUser(user: MsUser): MsGraphAppUser | null {
+  if (!user.mail) return null;
   const idir = user.onPremisesSamAccountName;
   const upn = user.userPrincipalName;
   const idirGuid = user[BCGOV_GUID_EXTENSION];
@@ -45,8 +46,13 @@ const userAttributeString = userAttributes.join(',');
 
 // See https://learn.microsoft.com/en-us/graph/api/user-get?view=graph-rest-1.0&tabs=http
 export async function getUser(idOrUserPrincipalName: string) {
+  const trimmed = idOrUserPrincipalName?.trim();
+  if (!trimmed || trimmed === '.' || trimmed.includes('/') || trimmed.includes('\\') || trimmed.includes('..')) {
+    return null;
+  }
+
   const result = await instance
-    .get<MsUser>(`/users/${idOrUserPrincipalName}`, {
+    .get<MsUser>(`/users/${encodeURIComponent(trimmed)}`, {
       params: {
         $select: userAttributeString,
       },
@@ -69,7 +75,7 @@ export async function listUsersByEmail(email: string) {
   const result = await instance
     .get<{ value: MsUser[] }>('/users', {
       params: {
-        $filter: `startswith(mail,'${email}')`,
+        $filter: `startswith(mail,'${email.replaceAll("'", "''")}')`,
         $orderby: 'userPrincipalName',
         $count: 'true',
         $top: '25',
