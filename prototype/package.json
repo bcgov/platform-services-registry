@@ -20,6 +20,7 @@
     "@tabler/icons-react": "^3.34.1",
     "chroma-js": "^3.1.2",
     "clsx": "^2.1.1",
+    "lodash-es": "^4.17.21",
     "next": "^16.5.2",
     "react": "^19.2.1",
     "react-dom": "^19.2.8",
@@ -30,6 +31,7 @@
   "devDependencies": {
     "@tailwindcss/forms": "^0.5.10",
     "@tailwindcss/postcss": "^4.1.11",
+    "@types/lodash-es": "^4.17.12",
     "@types/node": "^26.0.0",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
