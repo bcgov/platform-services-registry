@@ -100,10 +100,12 @@ async function main() {
 
   // Create auth realm & client
   const authRealm = await kc.upsertRealm(AUTH_REALM_NAME, { enabled: true });
+  await kc.enableUnmanagedAttributes(AUTH_REALM_NAME);
   const authClient = await kc.createPrivateClient(AUTH_REALM_NAME, AUTH_CLIENT_ID, AUTH_CLIENT_SECRET);
 
-  await kc.cli.clients.addProtocolMapper(
-    { realm: AUTH_REALM_NAME, id: authClient?.id as string },
+  await kc.addProtocolMapper(
+    AUTH_REALM_NAME,
+    authClient?.id as string,
     getUserAttrMapperPayload('idir_user_guid', 'idir_guid'),
   );
 
@@ -161,14 +163,8 @@ async function main() {
     const { id: provisionClientUid } = provisionServiceAccount;
 
     await Promise.all([
-      kc.cli.clients.addProtocolMapper(
-        { realm: AUTH_REALM_NAME, id: provisionClientUid },
-        getMapperPayload('roles', ROLES.join(',')),
-      ),
-      kc.cli.clients.addProtocolMapper(
-        { realm: AUTH_REALM_NAME, id: provisionClientUid },
-        getMapperPayload('service_account_type', 'team'),
-      ),
+      kc.addProtocolMapper(AUTH_REALM_NAME, provisionClientUid, getMapperPayload('roles', ROLES.join(','))),
+      kc.addProtocolMapper(AUTH_REALM_NAME, provisionClientUid, getMapperPayload('service_account_type', 'team')),
     ]);
   }
 

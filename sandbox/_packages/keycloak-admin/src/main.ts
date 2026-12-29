@@ -1,7 +1,9 @@
 import KcAdminClient from '@keycloak/keycloak-admin-client';
 import type RealmRepresentation from '@keycloak/keycloak-admin-client/lib/defs/realmRepresentation.js';
 import type ClientRepresentation from '@keycloak/keycloak-admin-client/lib/defs/clientRepresentation.js';
+import type ProtocolMapperRepresentation from '@keycloak/keycloak-admin-client/lib/defs/protocolMapperRepresentation.js';
 import type { RoleMappingPayload } from '@keycloak/keycloak-admin-client/lib/defs/roleRepresentation.js';
+import { UnmanagedAttributePolicy } from '@keycloak/keycloak-admin-client/lib/defs/userProfileMetadata.js';
 
 // Utility function to cast a value to an array
 function castArray(value: string | string[]) {
@@ -110,6 +112,18 @@ export class KcAdmin {
     return this.findRealm(realm);
   }
 
+  // Realms created by Keycloak 24+ silently drop user attributes not declared in the user profile.
+  async enableUnmanagedAttributes(realm: string) {
+    const profile = await this._cli.users.getProfile({ realm });
+    if (profile.unmanagedAttributePolicy === UnmanagedAttributePolicy.Enabled) return;
+
+    await this._cli.users.updateProfile({
+      ...profile,
+      realm,
+      unmanagedAttributePolicy: UnmanagedAttributePolicy.Enabled,
+    });
+  }
+
   // Find a client by its ID in a realm
   async findClient(realm: string, clientId: string) {
     const _clients = await this._cli.clients.find({ realm, clientId });
@@ -131,6 +145,18 @@ export class KcAdmin {
 
     await this._cli.clients.update({ realm, id: _client?.id as string }, payload);
     return this.findClient(realm, clientId);
+  }
+
+  // Add a protocol mapper to a client unless one with the same name exists
+  async addProtocolMapper(realm: string, clientUniqueId: string, mapper: ProtocolMapperRepresentation) {
+    const existing = await this._cli.clients.findProtocolMapperByName({
+      realm,
+      id: clientUniqueId,
+      name: mapper.name as string,
+    });
+    if (existing) return;
+
+    await this._cli.clients.addProtocolMapper({ realm, id: clientUniqueId }, mapper);
   }
 
   // Create a private client with a secret
@@ -238,6 +264,12 @@ export class KcAdmin {
   // Create a new user in a realm
   async createUser(realm: string, kcuser: KcUser) {
     const { password, roles, attributes, ...rest } = kcuser;
+
+    const existingUser = await this.findUserByEmail(realm, rest.email);
+    if (existingUser?.id) {
+      await this.updateUser(realm, existingUser.id, kcuser);
+      return existingUser;
+    }
 
     // Catch an error if the user already exists
     try {

@@ -1,5 +1,25 @@
+const path = require('path');
+
+// The Prisma client is generated inside the app, so Next bundles it instead of treating it as an external package.
+// In `next dev`, each recompile re-evaluates bundled modules, creating new `Prisma.*` error classes while the
+// client cached on `global` (see core/prisma.ts) keeps throwing the old ones, which breaks `instanceof` checks.
+const prismaClientDir = path.join(__dirname, 'prisma', 'client');
+
+function externalizePrismaClient({ context, request }, callback) {
+  const isPrismaClient =
+    request === '@/prisma/client' || (request?.startsWith('.') && path.resolve(context, request) === prismaClientDir);
+  if (isPrismaClient) return callback(null, `commonjs ${prismaClientDir}`);
+  return callback();
+}
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  webpack(config, { dev, nextRuntime }) {
+    if (dev && nextRuntime === 'nodejs') {
+      config.externals.push(externalizePrismaClient);
+    }
+    return config;
+  },
   async redirects() {
     return [
       {
