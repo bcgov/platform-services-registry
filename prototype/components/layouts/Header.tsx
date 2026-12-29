@@ -4,15 +4,21 @@ import { Button, Loader } from '@mantine/core';
 import { IconLogin2 } from '@tabler/icons-react';
 import Image from 'next/image';
 import Link from 'next/link';
-import { usePathname, useRouter } from 'next/navigation';
+import { usePathname } from 'next/navigation';
 import Logo from '@/components/assets/logo.svg';
-import UserMenu from '@/components/UserMenu';
-import { useSession } from '@/lib/session';
+import UserMenu from '@/components/layouts/UserMenu';
+import { useSession, signIn } from '@/lib/session';
+
+function loginWithRedirect(defaultPath = '/products') {
+  const stored = localStorage.getItem('postLoginRedirect');
+  const path = stored ? stored : defaultPath;
+
+  signIn({ callbackUrl: path });
+}
 
 export default function Header() {
-  const { status, persona } = useSession();
+  const { persona: session, status: sessionStatus } = useSession();
   const pathname = usePathname();
-  const router = useRouter();
 
   let context = '';
   if (pathname.startsWith('/private-cloud')) {
@@ -22,16 +28,16 @@ export default function Header() {
   }
 
   let rightSection = <Loader color="blue" type="dots" />;
-  if (status !== 'loading') {
-    rightSection = persona ? (
-      <UserMenu persona={persona} />
+  if (sessionStatus !== 'loading') {
+    rightSection = session ? (
+      <UserMenu />
     ) : (
       <Button
         color="dark"
         variant="outline"
         leftSection={<IconLogin2 />}
         className="bg-white hover:bg-white"
-        onClick={() => router.push('/login')}
+        onClick={() => loginWithRedirect()}
       >
         Login
       </Button>
@@ -45,7 +51,7 @@ export default function Header() {
           <div className="absolute inset-y-0 left-0 flex items-center sm:hidden">{/* Mobile menu button */}</div>
           <div className="flex flex-1 items-center justify-center sm:items-stretch sm:justify-start">
             <div className="flex shrink-0 items-center">
-              <Link href="/">
+              <Link href={'/'}>
                 <Image
                   alt="BC Platform Services Product Registry"
                   src={Logo}

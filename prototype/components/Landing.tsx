@@ -2,7 +2,9 @@
 
 import { List, ThemeIcon } from '@mantine/core';
 import { IconCheck } from '@tabler/icons-react';
-import ExternalLink from '@/components/ExternalLink';
+import ExternalLink from '@/components/generic/button/ExternalLink';
+import MailLink from '@/components/generic/button/MailLink';
+import { privateCloudTeamEmail, publicCloudTeamEmail } from '@/constants';
 
 export default function Landing() {
   return (
@@ -29,10 +31,11 @@ export default function Landing() {
           <span className="font-bold text-blue-700 font-sans text-xs">i</span>
         </div>
         <div>
-          <p className="text-blue-700 font-semibold">This is a clickable prototype:</p>
+          <p className="text-blue-700 font-semibold">Note: this is a clickable prototype</p>
           <p className="text-blue-700">
-            Everything here is fake sample data. Nothing is saved to the real registry, no cloud resources are created,
-            and no emails are sent. Use it to try out the new screens and share your feedback.
+            Everything here is fake sample data. Nothing is saved to the real registry and no cloud resources are
+            created. Select Login and choose a demo user; there are no real credentials. For questions about the real
+            registry, please email us at <MailLink to={publicCloudTeamEmail} />.
           </p>
         </div>
       </div>
@@ -40,15 +43,22 @@ export default function Landing() {
       <section className="mb-12">
         <h2 className="text-2xl font-semibold text-gray-900 tracking-wider mb-4">Before you start:</h2>
         <p className="text-gray-700 mb-4">
-          In the real registry you sign in with your IDIR account. In this prototype there are no real credentials:
+          This prototype shows how teams will register products in the new Product Registry. The real registry is for
+          teams who have already attended an onboarding session with the platform team.
         </p>
+        <p className="text-gray-700 mb-4">If you have not attended an onboarding session, please contact:</p>
         <ul className="list-disc pl-8">
           <li className="mb-2 text-gray-700">
-            Select <strong>Login</strong> at the top right and choose one of the demo users.
+            Private Cloud Platform Administrators <MailLink to={privateCloudTeamEmail} /> to book an{' '}
+            <ExternalLink href="https://digital.gov.bc.ca/technology/cloud/private/onboard/">
+              onboarding session for the (Openshift Platform)
+            </ExternalLink>
           </li>
           <li className="mb-2 text-gray-700">
-            Try more than one demo user: a product owner on a CSBC team, a technical lead, and a ministry (non-CSBC)
-            team member.
+            Public Cloud Platform Administrators <MailLink to={publicCloudTeamEmail} /> to book an{' '}
+            <ExternalLink href="https://digital.gov.bc.ca/technology/cloud/public/onboard/">
+              onboarding session for the (B.C. Government Public Cloud Landing Zone)
+            </ExternalLink>
           </li>
         </ul>
       </section>
@@ -66,12 +76,10 @@ export default function Landing() {
           }
           className="pl-8 text-gray-700"
         >
+          <List.Item>Choose a demo user; in the real registry you will use your IDIR account</List.Item>
           <List.Item>A team name, and whether the team is part of CSBC (with its CSBC branch) or a ministry</List.Item>
-          <List.Item>A product name and description without using acronyms</List.Item>
+          <List.Item>Provide a product name and description without using acronyms</List.Item>
           <List.Item>At least one team, and at least one ministry the product supports</List.Item>
-          <List.Item>
-            Optional details such as CSBC services, URLs, repositories, contract numbers and user counts
-          </List.Item>
           <List.Item>
             Where the product runs: OpenShift, AWS, Azure, GCP, on-premises servers, or <strong>None/TBD</strong>
           </List.Item>

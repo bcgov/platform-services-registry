@@ -65,6 +65,12 @@ export function login(personaId: string) {
   notify();
 }
 
+// Mock of the registry's signIn: the real one redirects to Keycloak, this one to the mock /login page.
+export function signIn({ callbackUrl }: { callbackUrl: string }) {
+  storePostLoginRedirect(callbackUrl);
+  window.location.assign('/login/');
+}
+
 export function logout() {
   window.localStorage.removeItem(SESSION_KEY);
   window.localStorage.removeItem(POST_LOGIN_REDIRECT_KEY);
