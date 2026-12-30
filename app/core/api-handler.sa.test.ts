@@ -62,7 +62,7 @@ describe('createApiHandler service account checks', () => {
         email: TEST_USER.email,
         enabled: true,
         authRoleNames: [GlobalRole.PrivateReader],
-        attributes: { idir_guid: TEST_USER.idirGuid },
+        attributes: { idir_user_guid: TEST_USER.idirGuid },
       };
 
       const res = await saHandler(makeAuthorizedRequest(), {});
@@ -76,7 +76,7 @@ describe('createApiHandler service account checks', () => {
       );
     });
 
-    it('normalizes array-valued idir_guid attributes from Keycloak', async () => {
+    it('normalizes array-valued idir_user_guid attributes from Keycloak', async () => {
       SERVICE_ACCOUNT_DATA.jwtData = {
         azp: `${USER_SA_PREFIX}${TEST_USER.id}`,
         service_account_type: 'user',
@@ -86,7 +86,7 @@ describe('createApiHandler service account checks', () => {
         email: TEST_USER.email,
         enabled: true,
         authRoleNames: [],
-        attributes: { idir_guid: [TEST_USER.idirGuid] },
+        attributes: { idir_user_guid: [TEST_USER.idirGuid] },
       };
 
       const res = await saHandler(makeAuthorizedRequest(), {});
@@ -108,7 +108,7 @@ describe('createApiHandler service account checks', () => {
           email: TEST_USER.email,
           enabled: true,
           authRoleNames: [GlobalRole.Admin],
-          attributes: { idir_guid: idirGuid },
+          attributes: { idir_user_guid: idirGuid },
         };
 
         expect((await saHandler(makeAuthorizedRequest(), {})).status).toBe(401);
@@ -137,7 +137,7 @@ describe('createApiHandler service account checks', () => {
         email: TEST_USER.email,
         enabled: false,
         authRoleNames: [GlobalRole.Admin],
-        attributes: { idir_guid: TEST_USER.idirGuid },
+        attributes: { idir_user_guid: TEST_USER.idirGuid },
       };
 
       const res = await saHandler(makeAuthorizedRequest(), {});
@@ -153,11 +153,32 @@ describe('createApiHandler service account checks', () => {
       SERVICE_ACCOUNT_DATA.user = {
         email: TEST_USER.email,
         authRoleNames: [GlobalRole.Admin],
-        attributes: { idir_guid: TEST_USER.idirGuid },
+        attributes: { idir_user_guid: TEST_USER.idirGuid },
       };
 
       const res = await saHandler(makeAuthorizedRequest(), {});
       expect(res.status).toBe(401);
+    });
+
+    it('rejects with 401 when the Keycloak owner GUID attribute is missing', async () => {
+      SERVICE_ACCOUNT_DATA.jwtData = {
+        azp: `${USER_SA_PREFIX}${TEST_USER.id}`,
+        service_account_type: 'user',
+        'kc-userid': 'kc-user-1',
+      };
+
+      SERVICE_ACCOUNT_DATA.user = {
+        email: TEST_USER.email,
+        enabled: true,
+        authRoleNames: [GlobalRole.Admin],
+        attributes: {},
+      };
+
+      const res = await saHandler(makeAuthorizedRequest(), {});
+      const data = await res.json();
+
+      expect(res.status).toBe(401);
+      expect(data.error).toBe('missing service account owner');
     });
 
     // Archiving is bookkeeping (e.g. the Azure AD sync), not an access flag.
@@ -176,7 +197,7 @@ describe('createApiHandler service account checks', () => {
         email: TEST_USER.email,
         enabled: true,
         authRoleNames: [GlobalRole.Admin],
-        attributes: { idir_guid: [TEST_USER.idirGuid] },
+        attributes: { idir_user_guid: [TEST_USER.idirGuid] },
       };
 
       const res = await saHandler(makeAuthorizedRequest(), {});
@@ -197,7 +218,7 @@ describe('createApiHandler service account checks', () => {
         email: TEST_USER.email,
         enabled: true,
         authRoleNames: [GlobalRole.PrivateReader],
-        attributes: { idir_guid: TEST_USER.idirGuid },
+        attributes: { idir_user_guid: TEST_USER.idirGuid },
       };
 
       const res = await saHandler(makeAuthorizedRequest(), {});

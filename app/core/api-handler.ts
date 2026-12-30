@@ -103,7 +103,7 @@ function createApiHandler<
               return UnauthorizedResponse('keycloak user not found or disabled');
             }
 
-            const rawGuid = kcUser.attributes?.idir_guid;
+            const rawGuid = kcUser.attributes?.idir_user_guid;
             const idirGuid = Array.isArray(rawGuid) ? rawGuid[0] : rawGuid;
             if (typeof idirGuid !== 'string' || !idirGuid.trim())
               return UnauthorizedResponse('missing service account owner');

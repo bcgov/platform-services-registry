@@ -5,7 +5,7 @@ export const SERVICE_ACCOUNT_DATA = {
     email: string;
     enabled?: boolean;
     authRoleNames: string[];
-    attributes: { idir_guid: string | string[] };
+    attributes: { idir_user_guid?: string | string[] };
   } | null,
 
   team: null as { roles: string[] } | null,
