@@ -66,7 +66,7 @@
     "@tiptap/starter-kit": "^3.0.9",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
-    "axios": "^1.11.0",
+    "axios": "^1.23.0",
     "canvas": "3.2.4",
     "chart.js": "^4.5.0",
     "clsx": "^2.1.1",
