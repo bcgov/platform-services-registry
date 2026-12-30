@@ -1,14 +1,34 @@
 import { Session } from 'next-auth';
+import { defaultResourceRequests } from '@/constants/private-cloud';
 import prisma from '@/core/prisma';
 import { OkResponse, UnauthorizedResponse } from '@/core/responses';
 import generateLicencePlate from '@/helpers/licence-plate';
 import { sendRequestNatsMessage } from '@/helpers/nats-message';
 import { canManageGpuQuota, sanitizeGpuResourceRequests } from '@/helpers/quota-change';
-import { DecisionStatus, ProjectStatus, RequestType, EventType, TaskType, Cluster } from '@/prisma/client';
+import {
+  DecisionStatus,
+  ProjectStatus,
+  RequestType,
+  EventType,
+  TaskType,
+  Cluster,
+  ResourceRequestsEnv,
+} from '@/prisma/client';
 import { sendCreateRequestEmails, sendRequestApprovalEmails } from '@/services/ches/private-cloud';
 import { createEvent, models, privateCloudRequestDetailInclude, tasks } from '@/services/db';
 import { validatePrivateCloudNatsCredentials } from '@/services/nats';
 import { PrivateCloudCreateRequestBody } from '@/validation-schemas/private-cloud';
+
+const labClusters = new Set<Cluster>([Cluster.CLAB, Cluster.KLAB, Cluster.KLAB2]);
+
+function buildDefaultResourceRequestsEnv(): ResourceRequestsEnv {
+  return {
+    development: { ...defaultResourceRequests },
+    test: { ...defaultResourceRequests },
+    production: { ...defaultResourceRequests },
+    tools: { ...defaultResourceRequests },
+  };
+}
 
 export default async function createOp({ session, body }: { session: Session; body: PrivateCloudCreateRequestBody }) {
   const { user, permissions, organizationIds } = session;
@@ -22,6 +42,12 @@ export default async function createOp({ session, body }: { session: Session; bo
     organizationIds.editor.includes(body.organizationId);
 
   if (!canCreate) {
+    return UnauthorizedResponse();
+  }
+
+  const normalizedCluster = body.cluster === Cluster.GOLDDR ? Cluster.GOLD : body.cluster;
+
+  if (labClusters.has(normalizedCluster) && !permissions.viewAllPrivateCloudProducts) {
     return UnauthorizedResponse();
   }
 
@@ -45,9 +71,16 @@ export default async function createOp({ session, body }: { session: Session; bo
     ...rest
   } = body;
 
-  if (rest.cluster === Cluster.GOLDDR) rest.cluster = Cluster.GOLD;
-  const canManageGpu = !!session?.previews?.gpu && canManageGpuQuota(session);
+  rest.cluster = normalizedCluster;
+
+  const isAdmin = session.isAdmin || session.isPrivateAdmin;
+  if (!isAdmin || rest.isTest) {
+    rest.resourceRequests = buildDefaultResourceRequestsEnv();
+  }
+
+  const canManageGpu = !!session.previews?.gpu && canManageGpuQuota(session);
   rest.resourceRequests = sanitizeGpuResourceRequests(rest.resourceRequests, rest.cluster, canManageGpu);
+  rest.golddrEnabled = rest.cluster === Cluster.GOLD && Boolean(rest.golddrEnabled);
 
   const productData = {
     ...rest,

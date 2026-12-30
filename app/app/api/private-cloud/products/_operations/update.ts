@@ -54,13 +54,15 @@ export default async function updateOp({
   if (!product._permissions.manageMembers) {
     rest.members = product.members.map(({ userId, roles }) => ({ userId, roles }));
   }
-  const canManageGpu = !!session?.previews?.gpu && canManageGpuQuota(session);
+  const canManageGpu = !!session.previews?.gpu && canManageGpuQuota(session);
   rest.resourceRequests = sanitizeGpuResourceRequests(
     rest.resourceRequests,
     product.cluster,
     canManageGpu,
     product.resourceRequests,
   );
+  rest.isTest = product.isTest;
+  rest.golddrEnabled = product.cluster === Cluster.GOLD && Boolean(rest.golddrEnabled);
 
   const productData = {
     ...rest,
@@ -76,7 +78,7 @@ export default async function updateOp({
 
   let decisionStatus: DecisionStatus;
 
-  const hasGolddrEnabledChanged = product.cluster === Cluster.GOLD && product.golddrEnabled !== body.golddrEnabled;
+  const hasGolddrEnabledChanged = product.cluster === Cluster.GOLD && product.golddrEnabled !== rest.golddrEnabled;
 
   const quotaChangeStatus = await getQuotaChangeStatus({
     licencePlate: product.licencePlate,
@@ -113,10 +115,11 @@ export default async function updateOp({
   const previousRequest = await getLastEffectivePrivateCloudRequest(product.licencePlate);
 
   const newOrganization = await prisma.organization.findUnique({ where: { id: organizationId } });
-  const { changes, ...otherChangeMeta } = comparePrivateProductData(previousRequest?.decisionData, {
-    ...comparisonData,
-    organization: newOrganization,
-  });
+  // Admin flag changes happen independently of the last provisioned request.
+  const { changes, ...otherChangeMeta } = comparePrivateProductData(
+    { ...previousRequest?.decisionData, isTest: product.isTest },
+    { ...comparisonData, organization: newOrganization },
+  );
 
   const quotaChangeInfo = quotaChangeStatus.isEligibleForAutoApproval
     ? {}

@@ -41,8 +41,8 @@ export const POST = apiHandler(async ({ pathParams, body, session }) => {
       decisionStatus: DecisionStatus.PENDING,
     },
     include: {
-      project: { select: { cluster: true } },
-      decisionData: { select: { cluster: true } },
+      project: { select: { cluster: true, isTest: true } },
+      decisionData: { select: { cluster: true, isTest: true } },
     },
   });
 
@@ -76,7 +76,9 @@ export const POST = apiHandler(async ({ pathParams, body, session }) => {
 
   // No need to modify decision data when reviewing deletion requests.
   if (request.type !== RequestType.DELETE) {
-    const resolvedCluster = request.project?.cluster ?? validFormData.cluster ?? request.decisionData.cluster;
+    const requestedCluster = validFormData.cluster ?? request.decisionData.cluster;
+    const resolvedCluster =
+      request.project?.cluster ?? (requestedCluster === Cluster.GOLDDR ? Cluster.GOLD : requestedCluster);
     const canManageGpu = !!session?.previews?.gpu && canManageGpuQuota(session);
     const resourceRequests = sanitizeGpuResourceRequests(validFormData.resourceRequests, resolvedCluster, canManageGpu);
 
@@ -87,6 +89,7 @@ export const POST = apiHandler(async ({ pathParams, body, session }) => {
         status: ProjectStatus.ACTIVE,
         licencePlate: request.licencePlate,
         cluster: resolvedCluster,
+        isTest: request.project?.isTest ?? request.decisionData.isTest,
         golddrEnabled: resolvedCluster === Cluster.GOLD ? validFormData.golddrEnabled : false,
         organization: { connect: { id: organizationId } },
         projectOwner: { connect: { id: projectOwnerId } },
