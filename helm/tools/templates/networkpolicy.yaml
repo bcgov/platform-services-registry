@@ -1,25 +1,9 @@
+{{- $fullname := include "main.fullname" . -}}
+{{- $release := .Release.Name -}}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: {{ include "main.fullname" . }}-allow-from-openshift-ingress
-spec:
-  # This policy allows any pod with a route & service combination
-  # to accept traffic from the OpenShift router pods. This is
-  # required for things outside of OpenShift (like the Internet)
-  # to reach your pods.
-  ingress:
-    - from:
-        - namespaceSelector:
-            matchLabels:
-              network.openshift.io/policy-group: ingress
-  podSelector: {}
-  policyTypes:
-    - Ingress
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: {{ include "main.fullname" . }}-allow-same-namespace
+  name: {{ $fullname }}-allow-same-namespace
 spec:
   podSelector: {}
   ingress:
@@ -27,3 +11,129 @@ spec:
         - podSelector: {}
   policyTypes:
     - Ingress
+{{- if and .Values.airflow.enabled .Values.airflow.route.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-airflow-ingress
+spec:
+  podSelector:
+    matchLabels:
+      tier: airflow
+      component: api-server
+      release: {{ $release }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              network.openshift.io/policy-group: ingress
+      ports:
+        - protocol: TCP
+          port: 8080
+{{- end }}
+{{- if and .Values.minio.enabled .Values.minio.route.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-minio-ingress
+spec:
+  podSelector:
+    matchLabels:
+      app: minio
+      release: {{ $release }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              network.openshift.io/policy-group: ingress
+      ports:
+        - protocol: TCP
+          port: 9001
+{{- end }}
+{{- if .Values.sonarqube.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-sonarqube-ingress
+spec:
+  podSelector:
+    matchLabels:
+      app: sonarqube
+      release: {{ $release }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              network.openshift.io/policy-group: ingress
+      ports:
+        - protocol: TCP
+          port: 9000
+{{- end }}
+{{- if .Values.sorrycypress.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-sorry-cypress-api-ingress
+spec:
+  podSelector:
+    matchLabels:
+      app: sorry-cypress-api
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              network.openshift.io/policy-group: ingress
+      ports:
+        - protocol: TCP
+          port: 4000
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-sorry-cypress-dashboard-ingress
+spec:
+  podSelector:
+    matchLabels:
+      app: sorry-cypress-dashboard
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              network.openshift.io/policy-group: ingress
+      ports:
+        - protocol: TCP
+          port: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-sorry-cypress-director-ingress
+spec:
+  podSelector:
+    matchLabels:
+      app: sorry-cypress-director
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              network.openshift.io/policy-group: ingress
+      ports:
+        - protocol: TCP
+          port: 1234
+{{- end }}

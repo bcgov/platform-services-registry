@@ -1,3 +1,4 @@
+import os
 from datetime import datetime, timedelta, timezone
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from bson.objectid import ObjectId
@@ -86,3 +87,23 @@ def send_temporary_products_notification(
         )
 
     return {"status": "success", "count": count}
+
+
+def send_temporary_products_notification_from_env(
+    kc_auth_url,
+    kc_realm,
+    kc_client_id_env,
+    kc_client_secret_env,
+    mongo_conn_id,
+    ches_api_url,
+    app_url,
+):
+    return send_temporary_products_notification(
+        kc_auth_url=kc_auth_url,
+        kc_realm=kc_realm,
+        kc_client_id=os.getenv(kc_client_id_env),
+        kc_client_secret=os.getenv(kc_client_secret_env),
+        mongo_conn_id=mongo_conn_id,
+        ches_api_url=ches_api_url,
+        app_url=app_url,
+    )

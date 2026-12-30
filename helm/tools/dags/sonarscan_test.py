@@ -1,4 +1,3 @@
-import os
 from datetime import timedelta, datetime
 
 from airflow import DAG
@@ -9,11 +8,13 @@ from airflow.providers.cncf.kubernetes.operators.pod import (
 from airflow.utils.trigger_rule import TriggerRule
 from _task_failure_callback import send_alert
 from kubernetes.client import V1VolumeMount, V1Volume, V1ResourceRequirements, V1PersistentVolumeClaimVolumeSource
-from _projects import fetch_sonarscan_projects, load_sonarscan_results
+from _k8s_env import sonarscan_env_vars
+from _projects import fetch_sonarscan_projects_from_env, load_sonarscan_results
 
 YESTERDAY = datetime.now() - timedelta(days=1)
 CONCURRENCY = 5
 MONGO_CONN_ID = "pltsvc-test"
+
 
 with DAG(
     dag_id="sonarscan_test",
@@ -26,8 +27,8 @@ with DAG(
     # Step 1. Identify and gather information for all currently active projects, including their host details.
     t1 = PythonOperator(
         task_id="fetch-sonarscan-projects-test",
-        python_callable=fetch_sonarscan_projects,
-        op_kwargs={"mongo_conn_id": MONGO_CONN_ID, "concurrency": CONCURRENCY, "gh_token": os.environ["GH_TOKEN"]},
+        python_callable=fetch_sonarscan_projects_from_env,
+        op_kwargs={"mongo_conn_id": MONGO_CONN_ID, "concurrency": CONCURRENCY, "gh_token_env": "GH_TOKEN"},
         on_failure_callback=lambda context: send_alert(context, context["dag"].dag_id),
     )
 
@@ -38,7 +39,7 @@ with DAG(
 
     shared_volume_mount = V1VolumeMount(mount_path="/mnt", name="secdash-airflow-shared")
 
-    # Step 2. Execute one or multiple instances of Zap scan runners to analyze the identified projects.
+    # Step 2. Execute one or multiple instances of Sonar scan runners to analyze the identified projects.
     processing_tasks = []
     for i in range(1, CONCURRENCY + 1):
         processing_tasks.append(
@@ -47,17 +48,7 @@ with DAG(
                 name="sonarscan-{}".format(i),
                 namespace="101ed4-tools",
                 image="ghcr.io/bcgov/pltsvc-secdashboard-sonarscan:d45cd18c9c1eb5c5fcb4f0e82f47e980092c53a3",
-                env_vars={
-                    "PROJECTS": "{{"
-                    + "ti.xcom_pull(task_ids='fetch-sonarscan-projects-test', key='{}')".format(i)
-                    + "}}",
-                    "CONTEXT": MONGO_CONN_ID,
-                    "GH_TOKEN": os.environ["GH_TOKEN"],
-                    "SONARQUBE_URL": os.environ["SONARQUBE_URL"],
-                    "SONARQUBE_TOKEN": os.environ["SONARQUBE_TOKEN"],
-                    "SONARQUBE_USER": os.environ["SONARQUBE_USER"],
-                    "SONARQUBE_PASS": os.environ["SONARQUBE_PASS"],
-                },
+                env_vars=sonarscan_env_vars("fetch-sonarscan-projects-test", i, MONGO_CONN_ID),
                 container_resources=V1ResourceRequirements(
                     limits={"memory": "3Gi", "cpu": "1000m"},
                     requests={"memory": "500Mi", "cpu": "50m"},

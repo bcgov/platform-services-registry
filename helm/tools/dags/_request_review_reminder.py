@@ -1,3 +1,4 @@
+import os
 import requests
 from requests.exceptions import RequestException
 from datetime import date, datetime, timedelta, timezone
@@ -114,3 +115,31 @@ def send_request_review_reminders(
             failure += 1
 
     return {"success": success, "failure": failure}
+
+
+def send_request_review_reminders_from_env(
+    app_url,
+    mongo_conn_id,
+    kc_auth_url,
+    kc_realm,
+    kc_client_id_env,
+    kc_client_secret_env,
+    ches_api_url,
+    ches_auth_url,
+    ches_realm,
+    ches_client_id_env,
+    ches_client_secret_env,
+):
+    return send_request_review_reminders(
+        app_url=app_url,
+        mongo_conn_id=mongo_conn_id,
+        kc_auth_url=kc_auth_url,
+        kc_realm=kc_realm,
+        kc_client_id=os.getenv(kc_client_id_env),
+        kc_client_secret=os.getenv(kc_client_secret_env),
+        ches_api_url=ches_api_url,
+        ches_auth_url=ches_auth_url,
+        ches_realm=ches_realm,
+        ches_client_id=os.getenv(ches_client_id_env),
+        ches_client_secret=os.getenv(ches_client_secret_env),
+    )

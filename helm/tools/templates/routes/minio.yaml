@@ -1,4 +1,4 @@
-{{- if .Values.minio.enabled }}
+{{- if and .Values.minio.enabled .Values.minio.route.enabled }}
 apiVersion: route.openshift.io/v1
 kind: Route
 metadata:

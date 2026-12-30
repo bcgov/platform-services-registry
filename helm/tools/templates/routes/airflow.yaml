@@ -1,4 +1,4 @@
-{{- if .Values.airflow.enabled }}
+{{- if and .Values.airflow.enabled .Values.airflow.route.enabled }}
 apiVersion: route.openshift.io/v1
 kind: Route
 metadata:

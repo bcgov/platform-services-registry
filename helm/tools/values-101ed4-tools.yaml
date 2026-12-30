@@ -5,6 +5,7 @@ global:
 airflow:
   enabled: true
   route:
+    enabled: true
     host: secdash-airflow.apps.silver.devops.gov.bc.ca
 
 scheduler:
@@ -23,6 +24,7 @@ postgresql:
 minio:
   enabled: true
   route:
+    enabled: false
     host: tools-minio.apps.silver.devops.gov.bc.ca
 
 mongodb:
