@@ -12,6 +12,10 @@ inputs:
 runs:
   using: composite
   steps:
-  - run: |
-      curl -X POST -H "Content-Type: application/json" -d '${{ inputs.data }}' '${{ inputs.webhook-url }}'
+  - name: Send MS Teams notification
+    env:
+      WEBHOOK_URL: ${{ inputs.webhook-url }}
+      PAYLOAD_DATA: ${{ inputs.data }}
+    run: |
+      curl -fsS -H "Content-Type: application/json" --data-raw "$PAYLOAD_DATA" -- "$WEBHOOK_URL"
     shell: bash
