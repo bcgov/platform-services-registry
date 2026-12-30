@@ -13,6 +13,7 @@ import {
 } from '@/services/api-test/private-cloud/webhooks';
 import { provisionPrivateCloudProduct } from '@/services/api-test/v1/private-cloud';
 import { models } from '@/services/db';
+import { decryptWebhookSecret, isEncryptedWebhookSecret } from '@/utils/node/webhook-crypto';
 
 const PO = mockNoRoleUsers[0];
 const TL1 = mockNoRoleUsers[1];
@@ -274,5 +275,145 @@ describe('Private Cloud Product Webhooks - Authorization (SEC-08)', () => {
       webhookFindUniqueSpy.mockRestore();
       webhookUpsertSpy.mockRestore();
     }
+  });
+});
+
+describe('Private Cloud Product Webhooks - SSRF & Encrypted Write-Only Credentials (SEC-29)', () => {
+  it('encrypts secret/password with AES-256-GCM at rest and redacts credentials on GET/PUT', async () => {
+    await mockSessionByIdirGuid(PO.idirGuid);
+    const putRes = await upsertPrivateCloudProductWebhook(licencePlate, {
+      url: 'https://hooks.example.gov.bc.ca/sec29',
+      secret: 'super-secret-token', // pragma: allowlist secret
+      username: 'svc-webhook',
+      password: 'super-secret-password', // pragma: allowlist secret
+    });
+    expect(putRes.status).toBe(200);
+    const putBody = await putRes.json();
+
+    // API response never exposes plaintext or ciphertext secret/password
+    expect(putBody.secret).toBeNull();
+    expect(putBody.password).toBeNull();
+    expect(putBody.username).toBe('svc-webhook');
+    expect(putBody.hasSecret).toBe(true);
+    expect(putBody.hasPassword).toBe(true);
+
+    // MongoDB stores AES-256-GCM ciphertext (bound to licencePlate AAD), never plaintext
+    const stored = await prisma.privateCloudProductWebhook.findUniqueOrThrow({ where: { licencePlate } });
+    expect(isEncryptedWebhookSecret(stored.secret)).toBe(true);
+    expect(isEncryptedWebhookSecret(stored.password)).toBe(true);
+    expect(stored.secret).not.toContain('super-secret-token');
+    expect(stored.password).not.toContain('super-secret-password');
+    expect(decryptWebhookSecret(stored.secret, licencePlate)).toBe('super-secret-token');
+    expect(decryptWebhookSecret(stored.password, licencePlate)).toBe('super-secret-password');
+
+    // Editor GET keeps username + boolean flags, while secret and password remain null
+    const poGetRes = await getPrivateCloudProductWebhook(licencePlate);
+    expect(poGetRes.status).toBe(200);
+    const poGetBody = await poGetRes.json();
+    expect(poGetBody.secret).toBeNull();
+    expect(poGetBody.password).toBeNull();
+    expect(poGetBody.username).toBe('svc-webhook');
+    expect(poGetBody.hasSecret).toBe(true);
+    expect(poGetBody.hasPassword).toBe(true);
+
+    // Read-only VIEWER and PrivateReader receive zero credentials (including username redacted)
+    await mockSessionByIdirGuid(VIEWER.idirGuid);
+    const viewerGetRes = await getPrivateCloudProductWebhook(licencePlate);
+    expect(viewerGetRes.status).toBe(200);
+    const viewerGetBody = await viewerGetRes.json();
+    expect(viewerGetBody.secret).toBeNull();
+    expect(viewerGetBody.password).toBeNull();
+    expect(viewerGetBody.username).toBeNull();
+    expect(viewerGetBody.hasSecret).toBe(true);
+    expect(viewerGetBody.hasPassword).toBe(true);
+
+    await mockSessionByRole(GlobalRole.PrivateReader);
+    const readerGetRes = await getPrivateCloudProductWebhook(licencePlate);
+    expect(readerGetRes.status).toBe(200);
+    const readerGetBody = await readerGetRes.json();
+    expect(readerGetBody.secret).toBeNull();
+    expect(readerGetBody.password).toBeNull();
+    expect(readerGetBody.username).toBeNull();
+  });
+
+  it('preserves existing encrypted credentials on partial URL updates and supports explicit clearing', async () => {
+    await mockSessionByIdirGuid(PO.idirGuid);
+
+    // Updating URL with blank secret/password preserves existing encrypted credentials
+    const partialRes = await upsertPrivateCloudProductWebhook(licencePlate, {
+      url: 'https://hooks.example.gov.bc.ca/sec29-updated',
+      secret: '',
+      username: 'svc-webhook',
+      password: '',
+    });
+    expect(partialRes.status).toBe(200);
+    const partialBody = await partialRes.json();
+    expect(partialBody.hasSecret).toBe(true);
+    expect(partialBody.hasPassword).toBe(true);
+
+    const afterPartial = await prisma.privateCloudProductWebhook.findUniqueOrThrow({ where: { licencePlate } });
+    expect(decryptWebhookSecret(afterPartial.secret, licencePlate)).toBe('super-secret-token');
+    expect(decryptWebhookSecret(afterPartial.password, licencePlate)).toBe('super-secret-password');
+
+    // Explicit clearSecret / clearPassword clears the stored credentials
+    const clearRes = await upsertPrivateCloudProductWebhook(licencePlate, {
+      url: 'https://hooks.example.gov.bc.ca/sec29-updated',
+      clearSecret: true,
+      clearPassword: true,
+    });
+    expect(clearRes.status).toBe(200);
+    const clearBody = await clearRes.json();
+    expect(clearBody.hasSecret).toBe(false);
+    expect(clearBody.hasPassword).toBe(false);
+
+    const afterClear = await prisma.privateCloudProductWebhook.findUniqueOrThrow({ where: { licencePlate } });
+    expect(afterClear.secret).toBeNull();
+    expect(afterClear.password).toBeNull();
+  });
+
+  it('rejects SSRF webhook URLs targeting private IPs, cluster DNS, or non-443 ports', async () => {
+    await mockSessionByIdirGuid(PO.idirGuid);
+
+    for (const ssrfUrl of [
+      'https://169.254.169.254/latest/meta-data/',
+      'https://10.96.0.1/kubernetes',
+      'https://weasyprint.101ed4-dev.svc/pdf',
+      'https://hooks.example.gov.bc.ca:8443/hook',
+      'http://hooks.example.gov.bc.ca/hook',
+    ]) {
+      const res = await upsertPrivateCloudProductWebhook(licencePlate, { url: ssrfUrl });
+      expect(res.status).toBe(400);
+    }
+  });
+
+  it('encrypts initial webhook credentials when creating a new Private Cloud product', async () => {
+    await mockSessionByIdirGuid(PO.idirGuid);
+
+    const requestData = createSamplePrivateCloudProductData({
+      data: {
+        projectOwner: PO,
+        primaryTechnicalLead: TL1,
+        secondaryTechnicalLead: TL2,
+        cluster: Cluster.SILVER,
+      },
+    });
+
+    const createRes = await createPrivateCloudProduct({
+      ...requestData,
+      url: 'https://hooks.example.gov.bc.ca/new-product',
+      secret: 'init-product-secret', // pragma: allowlist secret
+      username: 'init-user',
+      password: 'init-product-pass', // pragma: allowlist secret
+    });
+    expect(createRes.status).toBe(200);
+    const createdReq = await createRes.json();
+
+    const createdWebhook = await prisma.privateCloudProductWebhook.findUniqueOrThrow({
+      where: { licencePlate: createdReq.licencePlate },
+    });
+    expect(isEncryptedWebhookSecret(createdWebhook.secret)).toBe(true);
+    expect(isEncryptedWebhookSecret(createdWebhook.password)).toBe(true);
+    expect(decryptWebhookSecret(createdWebhook.secret, createdReq.licencePlate)).toBe('init-product-secret');
+    expect(decryptWebhookSecret(createdWebhook.password, createdReq.licencePlate)).toBe('init-product-pass');
   });
 });

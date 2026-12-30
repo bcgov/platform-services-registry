@@ -1,12 +1,39 @@
 import { Code } from '@mantine/core';
-import _get from 'lodash-es/get';
+import { useFormContext } from 'react-hook-form';
 import ExternalLink from '@/components/generic/button/ExternalLink';
+import FormCheckbox from '@/components/generic/checkbox/FormCheckbox';
 import HookFormPasswordInput from '@/components/generic/input/HookFormPasswordInput';
 import HookFormTextInput from '@/components/generic/input/HookFormTextInput';
 import { RequestType } from '@/prisma/client';
 import { cn } from '@/utils/js';
 
-export default function Webhooks({ disabled, className }: { disabled: boolean; className?: string }) {
+export default function Webhooks({
+  disabled = false,
+  hasSecret = false,
+  hasPassword = false,
+  className,
+}: {
+  disabled?: boolean;
+  hasSecret?: boolean;
+  hasPassword?: boolean;
+  className?: string;
+}) {
+  const { watch, setValue } = useFormContext();
+  const clearSecret = Boolean(watch('clearSecret'));
+  const clearPassword = Boolean(watch('clearPassword'));
+
+  const secretPlaceholder = hasSecret
+    ? disabled
+      ? 'Saved secret configured'
+      : 'Saved — leave blank to keep or enter a new secret'
+    : 'Enter Webhook Secret';
+
+  const passwordPlaceholder = hasPassword
+    ? disabled
+      ? 'Saved password configured'
+      : 'Saved — leave blank to keep or enter a new password'
+    : 'Enter Webhook Password';
+
   return (
     <div className={cn(className)}>
       <p>
@@ -47,16 +74,30 @@ export default function Webhooks({ disabled, className }: { disabled: boolean; c
         name="url"
         placeholder="Enter Webhook URL"
         disabled={disabled}
-        error="Please provide a valid HTTPS URL"
         classNames={{ wrapper: 'col-span-full mt-2' }}
       />
       <HookFormPasswordInput
         label="Secret"
         name="secret"
-        placeholder="Enter Webhook Secret"
-        disabled={disabled}
+        placeholder={secretPlaceholder}
+        disabled={disabled || clearSecret}
         classNames={{ wrapper: 'col-span-full mt-2' }}
       />
+      {hasSecret && !disabled && (
+        <div className="mt-1">
+          <FormCheckbox
+            id="webhook-clear-secret"
+            label="Clear saved secret"
+            checked={clearSecret}
+            onChange={(checked) => {
+              setValue('clearSecret', checked, { shouldDirty: true });
+              if (checked) {
+                setValue('secret', '', { shouldDirty: true });
+              }
+            }}
+          />
+        </div>
+      )}
       <div className="flex justify-between gap-2 mt-2">
         <HookFormPasswordInput
           label="Username"
@@ -65,13 +106,29 @@ export default function Webhooks({ disabled, className }: { disabled: boolean; c
           disabled={disabled}
           classNames={{ wrapper: 'w-1/2' }}
         />
-        <HookFormPasswordInput
-          label="Password"
-          name="password"
-          placeholder="Enter Webhook Password"
-          disabled={disabled}
-          classNames={{ wrapper: 'w-1/2' }}
-        />
+        <div className="w-1/2">
+          <HookFormPasswordInput
+            label="Password"
+            name="password"
+            placeholder={passwordPlaceholder}
+            disabled={disabled || clearPassword}
+          />
+          {hasPassword && !disabled && (
+            <div className="mt-1">
+              <FormCheckbox
+                id="webhook-clear-password"
+                label="Clear saved password"
+                checked={clearPassword}
+                onChange={(checked) => {
+                  setValue('clearPassword', checked, { shouldDirty: true });
+                  if (checked) {
+                    setValue('password', '', { shouldDirty: true });
+                  }
+                }}
+              />
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

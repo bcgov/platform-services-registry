@@ -16,6 +16,8 @@ export async function getPrivateCloudProductWebhook(licencePlate: string) {
 }
 
 export async function upsertPrivateCloudProductWebhook(licencePlate: string, data: PrivateCloudProductWebhookBody) {
-  const result = await instance.put<PrivateCloudProductWebhookBody>(`/${licencePlate}`, data).then((res) => res.data);
+  const result = await instance
+    .put<PrivateCloudProductWebhookDetailDecorated>(`/${licencePlate}`, data)
+    .then((res) => res.data);
   return result;
 }
