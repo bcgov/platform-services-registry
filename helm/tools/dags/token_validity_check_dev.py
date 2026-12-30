@@ -29,8 +29,8 @@ with DAG(
             "kc_auth_url_env_var": "DEV_KEYCLOAK_AUTH_URL",
             "default_kc_realm": KEYCLOAK_REALM,
             "kc_realm_env_var": "DEV_KEYCLOAK_REALM",
-            "client_id_env_vars": ("DEV_TOKEN_CHECK_SA_ID", "DEV_FINANCE_SA_ID"),
-            "client_secret_env_vars": ("DEV_TOKEN_CHECK_SA_SECRET", "DEV_FINANCE_SA_SECRET"),
+            "client_id_env_vars": ("DEV_TOKEN_CHECK_SA_ID", "DEV_REGISTRY_SA_ID"),
+            "client_secret_env_vars": ("DEV_TOKEN_CHECK_SA_SECRET", "DEV_REGISTRY_SA_SECRET"),
         },
         on_failure_callback=lambda context: send_alert(context, context["dag"].dag_id),
     )

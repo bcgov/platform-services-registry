@@ -134,7 +134,7 @@ class TokenCheckHelperTests(unittest.TestCase):
                     base_url="https://dev-pltsvc.example.test", headers={"Authorization": "Bearer explicit-token"}
                 )
 
-    def test_call_token_check_api_from_env_prefers_token_check_sa_and_falls_back_to_finance_sa(self):
+    def test_call_token_check_api_from_env_prefers_token_check_sa_and_falls_back_to_registry_sa(self):
         token_resp = FakeResponse(status_code=200, json_data={"access_token": "env-token"})
         check_resp = FakeResponse(status_code=200, json_data={"keycloak": True})
         env_kwargs = {
@@ -144,13 +144,13 @@ class TokenCheckHelperTests(unittest.TestCase):
             "kc_auth_url_env_var": "DEV_KEYCLOAK_AUTH_URL",
             "default_kc_realm": "platform-services",
             "kc_realm_env_var": "DEV_KEYCLOAK_REALM",
-            "client_id_env_vars": ("DEV_TOKEN_CHECK_SA_ID", "DEV_FINANCE_SA_ID"),
-            "client_secret_env_vars": ("DEV_TOKEN_CHECK_SA_SECRET", "DEV_FINANCE_SA_SECRET"),
+            "client_id_env_vars": ("DEV_TOKEN_CHECK_SA_ID", "DEV_REGISTRY_SA_ID"),
+            "client_secret_env_vars": ("DEV_TOKEN_CHECK_SA_SECRET", "DEV_REGISTRY_SA_SECRET"),
         }
 
         env_fallback = {
-            "DEV_FINANCE_SA_ID": "z_pltsvc-tsa-finance",
-            "DEV_FINANCE_SA_SECRET": "finance-secret",  # pragma: allowlist secret
+            "DEV_REGISTRY_SA_ID": "z_pltsvc-tsa-registry",
+            "DEV_REGISTRY_SA_SECRET": "registry-secret",  # pragma: allowlist secret
         }
         with (
             patch.dict(os.environ, env_fallback, clear=True),
@@ -159,7 +159,7 @@ class TokenCheckHelperTests(unittest.TestCase):
         ):
             call_token_check_api_from_env(**env_kwargs)
 
-        self.assertEqual(mock_post.call_args.kwargs["data"]["client_id"], "z_pltsvc-tsa-finance")
+        self.assertEqual(mock_post.call_args.kwargs["data"]["client_id"], "z_pltsvc-tsa-registry")
         self.assertEqual(mock_get.call_args.args[0], "https://dev-pltsvc.example.test/api/token-check")
 
         env_override = {
@@ -168,8 +168,8 @@ class TokenCheckHelperTests(unittest.TestCase):
             "DEV_KEYCLOAK_REALM": "custom-realm",
             "DEV_TOKEN_CHECK_SA_ID": "z_pltsvc-tsa-token-check",
             "DEV_TOKEN_CHECK_SA_SECRET": "token-check-secret",  # pragma: allowlist secret
-            "DEV_FINANCE_SA_ID": "z_pltsvc-tsa-finance",
-            "DEV_FINANCE_SA_SECRET": "finance-secret",  # pragma: allowlist secret
+            "DEV_REGISTRY_SA_ID": "z_pltsvc-tsa-registry",
+            "DEV_REGISTRY_SA_SECRET": "registry-secret",  # pragma: allowlist secret
         }
         with (
             patch.dict(os.environ, env_override, clear=True),
@@ -190,8 +190,8 @@ class TokenCheckHelperTests(unittest.TestCase):
         check_resp = FakeResponse(status_code=200, json_data={"keycloak": True})
         env_partial = {
             "DEV_TOKEN_CHECK_SA_ID": "z_pltsvc-tsa-token-check",
-            "DEV_FINANCE_SA_ID": "z_pltsvc-tsa-finance",
-            "DEV_FINANCE_SA_SECRET": "finance-secret",  # pragma: allowlist secret
+            "DEV_REGISTRY_SA_ID": "z_pltsvc-tsa-registry",
+            "DEV_REGISTRY_SA_SECRET": "registry-secret",  # pragma: allowlist secret
         }
         with (
             patch.dict(os.environ, env_partial, clear=True),
@@ -202,14 +202,14 @@ class TokenCheckHelperTests(unittest.TestCase):
                 default_base_url="https://dev-pltsvc.example.test",
                 default_kc_auth_url="https://dev.loginproxy.example.test/auth",
                 default_kc_realm="platform-services",
-                client_id_env_vars=("DEV_TOKEN_CHECK_SA_ID", "DEV_FINANCE_SA_ID"),
-                client_secret_env_vars=("DEV_TOKEN_CHECK_SA_SECRET", "DEV_FINANCE_SA_SECRET"),
+                client_id_env_vars=("DEV_TOKEN_CHECK_SA_ID", "DEV_REGISTRY_SA_ID"),
+                client_secret_env_vars=("DEV_TOKEN_CHECK_SA_SECRET", "DEV_REGISTRY_SA_SECRET"),
             )
 
-        self.assertEqual(mock_post.call_args.kwargs["data"]["client_id"], "z_pltsvc-tsa-finance")
+        self.assertEqual(mock_post.call_args.kwargs["data"]["client_id"], "z_pltsvc-tsa-registry")
         self.assertEqual(
             mock_post.call_args.kwargs["data"]["client_secret"],
-            "finance-secret",  # pragma: allowlist secret
+            "registry-secret",  # pragma: allowlist secret
         )
 
     def test_call_token_check_api_respects_lowercase_authorization_header(self):
@@ -243,8 +243,8 @@ class TokenCheckHelperTests(unittest.TestCase):
                 default_base_url="https://dev-pltsvc.example.test",
                 default_kc_auth_url="https://dev.loginproxy.example.test/auth",
                 default_kc_realm="platform-services",
-                client_id_env_vars=("DEV_TOKEN_CHECK_SA_ID", "DEV_FINANCE_SA_ID"),
-                client_secret_env_vars=("DEV_TOKEN_CHECK_SA_SECRET", "DEV_FINANCE_SA_SECRET"),
+                client_id_env_vars=("DEV_TOKEN_CHECK_SA_ID", "DEV_REGISTRY_SA_ID"),
+                client_secret_env_vars=("DEV_TOKEN_CHECK_SA_SECRET", "DEV_REGISTRY_SA_SECRET"),
             )
 
 
