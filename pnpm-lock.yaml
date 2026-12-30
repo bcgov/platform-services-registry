@@ -8617,8 +8617,8 @@ packages:
     resolution: {integrity: sha512-+QU2zd6OTD8XWIJCbffaiQeH9U73qIqafo1x6V1snCWYGJf6cVE0cDR4D8xRzcEnfI21IFrUPzPGtcPf8AC+Rw==}
     engines: {node: ^14.17.0 || ^16.13.0 || >=18.0.0}
 
-  ws@8.23.0:
-    resolution: {integrity: sha512-wCkmX8QMOrKjgO8HW2WyDbTSGeqkocxgDzS9iR79rEAexty6/2qzilx3Ag8Tqf9ykop3irLKle0MtVn5qjVnoQ==}
+  ws@8.23.4:
+    resolution: {integrity: sha512-fCvBW950sCPQdxt9hnxMvBNfEuoVX+yoX47AfFV1lrNkH2UVa51ek9M44MbNYqJ8yL6akB3JNdzSYGjeDv3DMw==}
     engines: {node: '>=10.0.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -10070,7 +10070,7 @@ snapshots:
       '@types/stream-buffers': 3.0.8
       form-data: 4.0.6
       hpagent: 1.2.0
-      isomorphic-ws: 5.0.0(ws@8.23.0)
+      isomorphic-ws: 5.0.0(ws@8.23.4)
       js-yaml: 5.4.2
       openid-client: 6.8.4
       rfc4648: 1.5.4
@@ -10079,7 +10079,7 @@ snapshots:
       stream-buffers: 3.0.3
       tar-fs: 3.1.2
       undici: 8.14.1
-      ws: 8.23.0
+      ws: 8.23.4
     transitivePeerDependencies:
       - bare-abort-controller
       - bare-buffer
@@ -12907,7 +12907,7 @@ snapshots:
       cors: 2.8.6
       debug: 4.4.3(supports-color@8.1.1)
       engine.io-parser: 5.2.3
-      ws: 8.23.0
+      ws: 8.23.4
     transitivePeerDependencies:
       - bufferutil
       - supports-color
@@ -14226,9 +14226,9 @@ snapshots:
     transitivePeerDependencies:
       - encoding
 
-  isomorphic-ws@5.0.0(ws@8.23.0):
+  isomorphic-ws@5.0.0(ws@8.23.4):
     dependencies:
-      ws: 8.23.0
+      ws: 8.23.4
 
   issue-parser@7.0.2:
     dependencies:
@@ -14705,7 +14705,7 @@ snapshots:
       whatwg-encoding: 3.1.1
       whatwg-mimetype: 4.0.0
       whatwg-url: 14.2.0
-      ws: 8.23.0
+      ws: 8.23.4
       xml-name-validator: 5.0.0
     optionalDependencies:
       canvas: 3.2.4
@@ -16423,7 +16423,7 @@ snapshots:
   socket.io-adapter@2.5.8(supports-color@8.1.1):
     dependencies:
       debug: 4.4.3(supports-color@8.1.1)
-      ws: 8.23.0
+      ws: 8.23.4
     transitivePeerDependencies:
       - bufferutil
       - supports-color
@@ -17336,7 +17336,7 @@ snapshots:
       imurmurhash: 0.1.4
       signal-exit: 4.1.0
 
-  ws@8.23.0: {}
+  ws@8.23.4: {}
 
   wsl-utils@1.0.0:
     dependencies:
