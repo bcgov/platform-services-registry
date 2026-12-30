@@ -170,7 +170,7 @@ export async function mockUserServiceAccountByIdirGuid(idirGuid?: string) {
     email: mockUser.email,
     enabled: true,
     authRoleNames: mockUser.roles.concat(),
-    attributes: { idir_guid: mockUser.idirGuid },
+    attributes: { idir_user_guid: mockUser.idirGuid },
   };
 }
 
