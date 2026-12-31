@@ -134,8 +134,8 @@ export default publicCloudCentralCostPage(({ session }) => {
           Public Cloud central cost
         </h1>
         <p className="mt-2 text-sm text-gray-600 max-w-3xl">
-          Each project&apos;s T-shirt size, monthly central cost and the portfolio total, by provider. Projects are
-          sized on the greater of their last complete month actual and the average of their next 12 forecast months. All
+          Each project&apos;s T-shirt size, central cost and total cost against target, by provider. Projects are sized
+          on the greater of their last complete month actual and the average of their next 12 forecast months. All
           amounts in CAD.
         </p>
         <ShowbackNotice className="mt-2" />

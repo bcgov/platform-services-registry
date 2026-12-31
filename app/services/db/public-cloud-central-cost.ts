@@ -9,16 +9,21 @@ import {
   decideOverrideRemoval,
   decideSizeAfterRun,
   decideSizeOverride,
+  elapsedFiscalYearMonths,
+  type FiscalYearToDate,
   fiscalYearTco,
+  fiscalYearToDate,
   type ForecastMonth,
+  monthlyTotalCost,
   providerGroupFor,
   sizeProject,
   summarizeByProviderAndSize,
+  summarizeToDate,
   type TcoBreakdown,
   unallocatedCentralCost,
   validateRateCardValues,
 } from '@/components/public-cloud/central-cost/central-cost-rules';
-import { lastCompleteMonth } from '@/components/public-cloud/finance/finance-measure-utils';
+import { filterMonthsProductExisted, lastCompleteMonth } from '@/components/public-cloud/finance/finance-measure-utils';
 import { formatFiscalYearLabel, getFiscalYearStartYear } from '@/components/public-cloud/forecast/forecast-grid-utils';
 import { isFinanceProvider } from '@/constants/public-cloud';
 import prisma from '@/core/prisma';
@@ -29,6 +34,7 @@ import {
   type PublicCloudCentralCostRateCard,
   type PublicCloudProductCentralCostSize,
 } from '@/prisma/client';
+import { loadProductBillingStartByPlate } from '@/services/public-cloud-finance/product-billing-start';
 
 /**
  * Public Cloud TCO showback (T-shirt sizes). Rate cards and project sizes are
@@ -502,7 +508,28 @@ export type CentralCostReportRow = ProjectSizeView & {
   ministryName: string;
   monthlyCentralCostCad: number | null;
   annualCentralCostCad: number | null;
+  /** Central cost + actual usage for the latest complete month of the fiscal year. */
+  monthlyTotal: { year: number; month: number; totalCad: number } | null;
+  /** Null without a rate card. */
+  toDate: FiscalYearToDate | null;
 };
+
+/** Stored actuals for the given months, by licence plate. Classic AWS has none. */
+async function loadActualsByPlate(plates: string[], months: { year: number; month: number }[]) {
+  const byPlate = new Map<string, ForecastMonth[]>();
+  if (months.length === 0) return byPlate;
+  const rollups = await prisma.monthlyProductSpendRollup.findMany({
+    where: { licencePlate: { in: plates }, OR: months.map(({ year, month }) => ({ year, month })) },
+    select: { licencePlate: true, provider: true, year: true, month: true, amountCad: true },
+  });
+  for (const row of rollups) {
+    if (!isFinanceProvider(row.provider)) continue;
+    const actuals = byPlate.get(row.licencePlate) ?? [];
+    actuals.push({ year: row.year, month: row.month, amount: row.amountCad });
+    byPlate.set(row.licencePlate, actuals);
+  }
+  return byPlate;
+}
 
 /** Central view: every ACTIVE project for a fiscal year, with summary and totals. Archived projects are excluded (E9). */
 export async function getCentralCostReport(input: { fiscalYearStart: number; now?: Date }) {
@@ -521,15 +548,24 @@ export async function getCentralCostReport(input: { fiscalYearStart: number; now
     }),
   ]);
   const plates = products.map((p) => p.licencePlate);
-  const [inputs, stored] = await Promise.all([
+  const elapsedMonths = elapsedFiscalYearMonths(input.fiscalYearStart, now);
+  const [inputs, stored, actualsByPlate, billingStartByPlate] = await Promise.all([
     loadSizingInputs(products, now),
     latestSizeRows(input.fiscalYearStart, plates),
+    loadActualsByPlate(plates, elapsedMonths),
+    loadProductBillingStartByPlate(plates),
   ]);
 
   const rows: CentralCostReportRow[] = products.map((product) => {
     const providerGroup = providerGroupFor(product.provider);
-    const view = resolveProjectSize(stored.get(product.licencePlate), inputs.get(product.licencePlate)!, rateCard, now);
+    const sizingInputs = inputs.get(product.licencePlate)!;
+    const view = resolveProjectSize(stored.get(product.licencePlate), sizingInputs, rateCard, now);
     const monthly = monthlyCostFor(rateCard, providerGroup, view.size);
+    const costInputs = {
+      months: filterMonthsProductExisted(elapsedMonths, billingStartByPlate.get(product.licencePlate)),
+      actuals: actualsByPlate.get(product.licencePlate) ?? [],
+      forecastMonthlyValues: sizingInputs.forecastMonthlyValues,
+    };
     return {
       ...view,
       licencePlate: product.licencePlate,
@@ -540,6 +576,8 @@ export async function getCentralCostReport(input: { fiscalYearStart: number; now
       ministryName: product.organization?.name ?? '',
       monthlyCentralCostCad: monthly,
       annualCentralCostCad: monthly == null ? null : monthly * 12,
+      monthlyTotal: monthly == null ? null : monthlyTotalCost({ ...costInputs, monthlyCentralCostCad: monthly }),
+      toDate: monthly == null ? null : fiscalYearToDate({ ...costInputs, monthlyCentralCostCad: monthly }),
     };
   });
 
@@ -564,6 +602,7 @@ export async function getCentralCostReport(input: { fiscalYearStart: number; now
     rateCard,
     rows,
     summary,
+    toDate: { through: elapsedMonths.at(-1) ?? null, groups: summarizeToDate(rows) },
     totals,
   };
 }

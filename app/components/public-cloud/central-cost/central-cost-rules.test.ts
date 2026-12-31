@@ -1,21 +1,26 @@
 import { expect } from '@jest/globals';
 import {
   centralCost,
+  compareToTarget,
   CentralCostRateCardValues,
   decideOverrideRemoval,
   decideSizeAfterRun,
   decideSizeOverride,
   describeRateCardChanges,
+  elapsedFiscalYearMonths,
   findRate,
   fiscalYearTco,
+  fiscalYearToDate,
   forecastAverageNext12Months,
   ForecastMonth,
+  monthlyTotalCost,
   nextTwelveMonths,
   providerGroupFor,
   sizeForBasis,
   sizeNewRequest,
   sizeProject,
   summarizeByProviderAndSize,
+  summarizeToDate,
   twelveMonthTcoEstimate,
   unallocatedCentralCost,
   unallocatedLabel,
@@ -305,5 +310,100 @@ describe('central cost rules: helpers', () => {
       'AWS L: $4,000 → $4,200',
     ]);
     expect(describeRateCardChanges(RATE_CARD, RATE_CARD)).toEqual([]);
+  });
+});
+
+describe('central cost rules: fiscal year to date', () => {
+  const months = elapsedFiscalYearMonths(2026, NOW);
+  const every = (amount: number, list = months): ForecastMonth[] => list.map((m) => ({ ...m, amount }));
+
+  it('covers April to the last complete month, all of a past year and none of a future one', () => {
+    expect(months).toHaveLength(8);
+    expect(months[0]).toEqual({ year: 2026, month: 4 });
+    expect(months.at(-1)).toEqual({ year: 2026, month: 11 });
+    expect(elapsedFiscalYearMonths(2025, NOW)).toHaveLength(12);
+    expect(elapsedFiscalYearMonths(2027, NOW)).toHaveLength(0);
+  });
+
+  it('is orange within 10% of target either way, inclusive', () => {
+    expect(compareToTarget(110, 100)).toEqual({ percent: 10, status: 'NEAR' });
+    expect(compareToTarget(90, 100)).toEqual({ percent: -10, status: 'NEAR' });
+    expect(compareToTarget(110.1, 100)).toEqual({ percent: 10.1, status: 'OVER' });
+    expect(compareToTarget(89.9, 100)).toEqual({ percent: -10.1, status: 'UNDER' });
+  });
+
+  it('adds central cost to both the total and the target', () => {
+    expect(
+      fiscalYearToDate({
+        months,
+        actuals: every(3_000),
+        forecastMonthlyValues: every(2_000),
+        monthlyCentralCostCad: 4_000,
+      }),
+    ).toEqual({
+      monthsElapsed: 8,
+      monthsWithActual: 8,
+      totalCad: 56_000,
+      targetCad: 48_000,
+      percent: 16.7,
+      status: 'OVER',
+    });
+  });
+
+  it('compares only months that have an actual', () => {
+    const result = fiscalYearToDate({
+      months,
+      actuals: every(2_000, months.slice(0, 6)),
+      forecastMonthlyValues: every(2_000),
+      monthlyCentralCostCad: 4_000,
+    });
+    expect(result).toMatchObject({ monthsElapsed: 8, monthsWithActual: 6, percent: 0, status: 'NEAR' });
+    expect(result.targetCad).toBe(36_000);
+  });
+
+  it('gives no status without an actual or without a forecast', () => {
+    const input = { months, actuals: [], forecastMonthlyValues: every(2_000), monthlyCentralCostCad: 4_000 };
+    expect(fiscalYearToDate(input)).toMatchObject({ totalCad: null, targetCad: null, status: null });
+    expect(fiscalYearToDate({ ...input, actuals: every(100), forecastMonthlyValues: [] })).toMatchObject({
+      totalCad: 32_800,
+      targetCad: null,
+      status: null,
+    });
+  });
+
+  it('monthly total is central cost plus the latest complete month actual', () => {
+    expect(monthlyTotalCost({ months, actuals: every(1_500), monthlyCentralCostCad: 4_000 })).toEqual({
+      year: 2026,
+      month: 11,
+      totalCad: 5_500,
+    });
+    const missingLatest = every(1_500, months.slice(0, -1));
+    expect(monthlyTotalCost({ months, actuals: missingLatest, monthlyCentralCostCad: 4_000 })).toBeNull();
+  });
+
+  it('totals each provider and the whole cloud over projects with a target', () => {
+    const project = (actual: number, forecast: number) =>
+      fiscalYearToDate({
+        months,
+        actuals: every(actual),
+        forecastMonthlyValues: forecast ? every(forecast) : [],
+        monthlyCentralCostCad: 1_000,
+      });
+    const [aws, azure, all] = summarizeToDate([
+      { providerGroup: 'AWS', toDate: project(4_000, 1_000) },
+      { providerGroup: 'AWS', toDate: project(9_000, 0) },
+      { providerGroup: 'AZURE', toDate: null },
+    ]);
+    expect(aws).toEqual({
+      group: 'AWS',
+      projectCount: 2,
+      comparedCount: 1,
+      totalCad: 40_000,
+      targetCad: 16_000,
+      percent: 150,
+      status: 'OVER',
+    });
+    expect(azure).toMatchObject({ projectCount: 1, comparedCount: 0, percent: null, status: null });
+    expect(all).toMatchObject({ projectCount: 3, comparedCount: 1, totalCad: 40_000, status: 'OVER' });
   });
 });

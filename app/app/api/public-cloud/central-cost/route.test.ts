@@ -1,6 +1,6 @@
 import { expect } from '@jest/globals';
 import type { Session } from 'next-auth';
-import { nextTwelveMonths } from '@/components/public-cloud/central-cost/central-cost-rules';
+import { elapsedFiscalYearMonths, nextTwelveMonths } from '@/components/public-cloud/central-cost/central-cost-rules';
 import { lastCompleteMonth } from '@/components/public-cloud/finance/finance-measure-utils';
 import { getFiscalYearStartYear } from '@/components/public-cloud/forecast/forecast-grid-utils';
 import { GlobalRole } from '@/constants';
@@ -24,6 +24,7 @@ import {
 } from '@/services/api-test/public-cloud/central-cost';
 import {
   createRateCardVersion,
+  getCentralCostReport as loadCentralCostReport,
   getCurrentRateCard,
   runSizing,
   setSizeOverride,
@@ -376,6 +377,54 @@ describe('Public Cloud central cost', () => {
     const xlsx = await getCentralCostExport({ fiscalYear: FY, format: 'xlsx' });
     expect(xlsx.status).toBe(200);
     expect(xlsx.headers.get('Content-Type')).toContain('spreadsheetml');
+  });
+
+  it('reports monthly total and fiscal year to date against the forecast', async () => {
+    // Last fiscal year at a fixed date, so the result does not depend on the day the test runs.
+    const fiscalYearStart = FY - 1;
+    const now = new Date(fiscalYearStart, 9, 15); // October: April to September are complete
+    await createRateCardVersion({ ...rateCardBody(), fiscalYearStart } as any, 'finance@example.com');
+
+    const product = await createProduct(Provider.AZURE, { name: 'Over target' });
+    await prisma.publicCloudProduct.update({
+      where: { licencePlate: product.licencePlate },
+      data: { createdAt: new Date(Date.UTC(fiscalYearStart, 4, 10)) }, // May: April is out of scope
+    });
+    const months = elapsedFiscalYearMonths(fiscalYearStart, now);
+    await prisma.cloudCostForecast.create({
+      data: {
+        licencePlate: product.licencePlate,
+        monthlyValues: months.map((m) => ({ ...m, amount: 2_000, currency: 'CAD' })),
+      },
+    });
+    await prisma.monthlyProductSpendRollup.createMany({
+      data: [...months.slice(1), { year: now.getFullYear(), month: 10 }].map((m) => ({
+        ...m,
+        licencePlate: product.licencePlate,
+        provider: Provider.AZURE,
+        amountCad: 3_000,
+      })),
+    });
+
+    const report = await loadCentralCostReport({ fiscalYearStart, now });
+    const row = report.rows.find((r) => r.licencePlate === product.licencePlate)!;
+    expect(row.monthlyCentralCostCad).toBe(4_000);
+    expect(row.monthlyTotal).toEqual({ year: fiscalYearStart, month: 9, totalCad: 7_000 });
+    // May to September: 5 x (3,000 + 4,000) against 5 x (2,000 + 4,000). October is not complete.
+    expect(row.toDate).toEqual({
+      monthsElapsed: 5,
+      monthsWithActual: 5,
+      totalCad: 35_000,
+      targetCad: 30_000,
+      percent: 16.7,
+      status: 'OVER',
+    });
+    expect(report.toDate.through).toEqual({ year: fiscalYearStart, month: 9 });
+    expect(report.toDate.groups.find((g) => g.group === 'AZURE')).toMatchObject({ comparedCount: 1, status: 'OVER' });
+
+    await mockSessionByRole(GlobalRole.Billingreader);
+    const csv = await (await getCentralCostExport({ fiscalYear: fiscalYearStart, format: 'csv' })).text();
+    expect(csv).toContain('Total cost against target, fiscal year to date');
   });
 
   it('keeps a project name that looks like a formula as text in the CSV', async () => {

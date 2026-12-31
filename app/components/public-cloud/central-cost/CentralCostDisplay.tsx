@@ -13,10 +13,13 @@ import {
   findRate,
   formatCad,
   formatMonthLabel,
+  formatVariancePercent,
   PROVIDER_GROUP_LABELS,
   SHOWBACK_NOTICE,
   SIZE_SOURCE_LABELS,
   sizeRangeLabel,
+  TARGET_STATUS_LABELS,
+  type TargetStatus,
   type TcoBreakdown,
 } from './central-cost-rules';
 
@@ -31,6 +34,12 @@ const SOURCE_CLASSES: Record<CentralCostSizeSource, string> = {
   SIZING_RUN: 'bg-white text-gray-800 border-gray-400',
   OVERRIDE: 'bg-yellow-50 text-yellow-900 border-yellow-400',
   ESTIMATED: 'bg-white text-cyan-900 border-cyan-400',
+};
+
+const TARGET_STATUS_CLASSES: Record<TargetStatus, string> = {
+  UNDER: 'bg-green-100 text-green-900 border-green-500',
+  NEAR: 'bg-orange-100 text-orange-900 border-orange-500',
+  OVER: 'bg-red-100 text-red-900 border-red-500',
 };
 
 // Plain label rather than Mantine Badge: Badge ellipsizes to nothing in auto-width table cells.
@@ -54,6 +63,15 @@ export function SizeBadge({ size, compact = false }: Readonly<{ size: CentralCos
 
 export function SizeSourceBadge({ source }: Readonly<{ source: CentralCostSizeSource }>) {
   return <span className={`${LABEL_BASE} ${SOURCE_CLASSES[source]}`}>{SIZE_SOURCE_LABELS[source]}</span>;
+}
+
+/** Green, orange or red against target, always with the percent and the status in words. */
+export function TargetStatusBadge({ percent, status }: Readonly<{ percent: number; status: TargetStatus }>) {
+  return (
+    <span className={`${LABEL_BASE} ${TARGET_STATUS_CLASSES[status]}`}>
+      {formatVariancePercent(percent)} {TARGET_STATUS_LABELS[status]}
+    </span>
+  );
 }
 
 export function formatShortDate(iso: string) {

@@ -225,6 +225,99 @@ export function twelveMonthTcoEstimate(input: {
   return { forecastSpendCad, centralCostCad, tcoCad: roundCents(forecastSpendCad + centralCostCad) };
 }
 
+/** Complete fiscal-year months before the month that contains `now`; empty for a future fiscal year. */
+export function elapsedFiscalYearMonths(fiscalYearStart: number, now: Date) {
+  const current = monthIndex(now.getFullYear(), now.getMonth() + 1);
+  return fiscalYearMonthList(fiscalYearStart).filter((m) => monthIndex(m.year, m.month) < current);
+}
+
+/** Within this percent of target, either way, a project is NEAR (orange). */
+export const TARGET_TOLERANCE_PERCENT = 10;
+
+/** UNDER (green): more than 10% under target. NEAR (orange): within 10%. OVER (red): more than 10% over. */
+export type TargetStatus = 'UNDER' | 'NEAR' | 'OVER';
+
+export const TARGET_STATUS_LABELS: Record<TargetStatus, string> = {
+  UNDER: 'Under',
+  NEAR: 'Near target',
+  OVER: 'Over',
+};
+
+/** Percent over (+) or under (-) target, to one decimal so the status always agrees with the number shown. */
+export function compareToTarget(totalCad: number, targetCad: number): { percent: number; status: TargetStatus } {
+  const percent = Math.round(((totalCad - targetCad) / targetCad) * 1000) / 10;
+  if (percent > TARGET_TOLERANCE_PERCENT) return { percent, status: 'OVER' };
+  if (percent < -TARGET_TOLERANCE_PERCENT) return { percent, status: 'UNDER' };
+  return { percent, status: 'NEAR' };
+}
+
+export type FiscalYearToDate = {
+  /** Complete months the project existed in, and how many of them have an actual. */
+  monthsElapsed: number;
+  monthsWithActual: number;
+  /** Actual usage + central cost for the months with an actual. Null when there are none. */
+  totalCad: number | null;
+  /** Forecast usage + central cost for the same months. Null when nothing was forecast for them. */
+  targetCad: number | null;
+  percent: number | null;
+  status: TargetStatus | null;
+};
+
+/**
+ * Total cost for the fiscal year to date against its target. Both sides cover
+ * only months that have an actual, so a missing month never looks like savings.
+ */
+export function fiscalYearToDate(input: {
+  months: { year: number; month: number }[];
+  actuals: readonly ForecastMonth[];
+  forecastMonthlyValues: readonly ForecastMonth[] | null | undefined;
+  monthlyCentralCostCad: number;
+}): FiscalYearToDate {
+  const actualByMonth = amountsByMonth(input.actuals);
+  const covered = input.months.filter((m) => actualByMonth.has(monthIndex(m.year, m.month)));
+  const base = { monthsElapsed: input.months.length, monthsWithActual: covered.length };
+  if (covered.length === 0) return { ...base, totalCad: null, targetCad: null, percent: null, status: null };
+
+  const centralCad = input.monthlyCentralCostCad * covered.length;
+  const totalCad = roundCents(sumMonths(input.actuals, covered) + centralCad);
+  const forecastCad = sumMonths(input.forecastMonthlyValues, covered);
+  if (forecastCad <= 0) return { ...base, totalCad, targetCad: null, percent: null, status: null };
+
+  const targetCad = roundCents(forecastCad + centralCad);
+  return { ...base, totalCad, targetCad, ...compareToTarget(totalCad, targetCad) };
+}
+
+/** Central cost + actual usage for the latest complete month. Null when that month has no actual. */
+export function monthlyTotalCost(input: {
+  months: { year: number; month: number }[];
+  actuals: readonly ForecastMonth[];
+  monthlyCentralCostCad: number;
+}) {
+  const latest = input.months.at(-1);
+  if (!latest) return null;
+  const actual = amountsByMonth(input.actuals).get(monthIndex(latest.year, latest.month));
+  if (actual === undefined) return null;
+  return { ...latest, totalCad: roundCents(actual + input.monthlyCentralCostCad) };
+}
+
+/** Fiscal year to date for each provider group and overall, over the projects that have a target. */
+export function summarizeToDate(
+  rows: readonly { providerGroup: CentralCostProviderGroup; toDate: FiscalYearToDate | null }[],
+) {
+  return (['AWS', 'AZURE', 'ALL'] as const).map((group) => {
+    const inGroup = rows.filter((row) => group === 'ALL' || row.providerGroup === group);
+    const compared = inGroup.filter((row) => row.toDate?.status);
+    const totalCad = roundCents(compared.reduce((sum, row) => sum + (row.toDate?.totalCad ?? 0), 0));
+    const targetCad = roundCents(compared.reduce((sum, row) => sum + (row.toDate?.targetCad ?? 0), 0));
+    const comparison = targetCad > 0 ? compareToTarget(totalCad, targetCad) : { percent: null, status: null };
+    return { group, projectCount: inGroup.length, comparedCount: compared.length, totalCad, targetCad, ...comparison };
+  });
+}
+
+export function formatVariancePercent(percent: number) {
+  return `${percent > 0 ? '+' : ''}${percent}%`;
+}
+
 /**
  * Unallocated = annual central cost - recovered by registry projects - recovered outside the registry.
  * Negative means the rates recover more than the central cost (over-recovery).

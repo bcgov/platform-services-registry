@@ -6,8 +6,14 @@ import Link from 'next/link';
 import { useMemo, useState } from 'react';
 import { getProviderLabel } from '@/constants/public-cloud';
 import type { CentralCostReportRow } from '@/services/db/public-cloud-central-cost';
-import { CENTRAL_COST_SIZES, formatCad, formatMonthLabel, SIZE_SOURCE_LABELS } from './central-cost-rules';
-import { SizeBadge, SizeSourceBadge } from './CentralCostDisplay';
+import {
+  CENTRAL_COST_SIZES,
+  type FiscalYearToDate,
+  formatCad,
+  formatMonthLabel,
+  SIZE_SOURCE_LABELS,
+} from './central-cost-rules';
+import { SizeBadge, SizeSourceBadge, TargetStatusBadge } from './CentralCostDisplay';
 
 type SortKey =
   | 'provider'
@@ -20,7 +26,9 @@ type SortKey =
   | 'size'
   | 'source'
   | 'monthlyCentralCostCad'
-  | 'annualCentralCostCad';
+  | 'monthlyTotal'
+  | 'toDate'
+  | 'target';
 
 const COLUMNS: Array<{ key: SortKey; label: string; numeric?: boolean }> = [
   { key: 'provider', label: 'Provider' },
@@ -33,7 +41,9 @@ const COLUMNS: Array<{ key: SortKey; label: string; numeric?: boolean }> = [
   { key: 'size', label: 'Size' },
   { key: 'source', label: 'Size source' },
   { key: 'monthlyCentralCostCad', label: 'Monthly central cost', numeric: true },
-  { key: 'annualCentralCostCad', label: 'Annual central cost', numeric: true },
+  { key: 'monthlyTotal', label: 'Monthly total', numeric: true },
+  { key: 'toDate', label: 'Fiscal year to date', numeric: true },
+  { key: 'target', label: 'Against target' },
 ];
 
 // Keeps the Actions menu in view when the wide table scrolls sideways.
@@ -52,9 +62,40 @@ function sortValue(row: CentralCostReportRow, key: SortKey): string | number {
       return row.size ? CENTRAL_COST_SIZES.indexOf(row.size) : -1;
     case 'source':
       return SIZE_SOURCE_LABELS[row.source];
+    case 'monthlyTotal':
+      return row.monthlyTotal?.totalCad ?? -Infinity;
+    case 'toDate':
+      return row.toDate?.totalCad ?? -Infinity;
+    case 'target':
+      return row.toDate?.percent ?? -Infinity;
     default:
       return row[key] ?? -1;
   }
+}
+
+function ToDateCell({ toDate }: Readonly<{ toDate: FiscalYearToDate | null }>) {
+  if (toDate?.totalCad == null) return <>—</>;
+  return (
+    <>
+      {formatCad(toDate.totalCad)}
+      {toDate.monthsWithActual < toDate.monthsElapsed && (
+        <div className="text-xs text-gray-600">
+          {toDate.monthsWithActual} of {toDate.monthsElapsed} months
+        </div>
+      )}
+    </>
+  );
+}
+
+function TargetCell({ toDate }: Readonly<{ toDate: FiscalYearToDate | null }>) {
+  if (toDate?.totalCad == null) return <span className="text-gray-600">No actual yet</span>;
+  if (toDate.status == null || toDate.percent == null) return <span className="text-gray-600">No forecast</span>;
+  return (
+    <>
+      <TargetStatusBadge percent={toDate.percent} status={toDate.status} />
+      <div className="text-xs text-gray-600">Target {formatCad(toDate.targetCad)}</div>
+    </>
+  );
 }
 
 const PAGE_SIZE = 25;
@@ -177,7 +218,20 @@ export default function CentralCostProjectsTable({
                   {row.overrideReason && <div className="text-xs text-gray-600 max-w-48">{row.overrideReason}</div>}
                 </Table.Td>
                 <Table.Td className="text-right whitespace-nowrap">{formatCad(row.monthlyCentralCostCad)}</Table.Td>
-                <Table.Td className="text-right whitespace-nowrap">{formatCad(row.annualCentralCostCad)}</Table.Td>
+                <Table.Td className="text-right whitespace-nowrap">
+                  {formatCad(row.monthlyTotal?.totalCad)}
+                  {row.monthlyTotal && (
+                    <div className="text-xs text-gray-600">
+                      {formatMonthLabel(row.monthlyTotal.year, row.monthlyTotal.month)}
+                    </div>
+                  )}
+                </Table.Td>
+                <Table.Td className="text-right whitespace-nowrap">
+                  <ToDateCell toDate={row.toDate} />
+                </Table.Td>
+                <Table.Td className="whitespace-nowrap">
+                  <TargetCell toDate={row.toDate} />
+                </Table.Td>
                 {canManage && (
                   <Table.Td className={STICKY_ACTIONS}>
                     <Menu position="bottom-end" withinPortal>

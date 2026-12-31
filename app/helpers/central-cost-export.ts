@@ -8,6 +8,7 @@ import {
   PROVIDER_GROUP_LABELS,
   SHOWBACK_NOTICE,
   SIZE_SOURCE_LABELS,
+  TARGET_STATUS_LABELS,
   unallocatedLabel,
 } from '@/components/public-cloud/central-cost/central-cost-rules';
 import { getProviderLabel } from '@/constants/public-cloud';
@@ -29,6 +30,24 @@ const PROJECT_HEADERS = [
   'No spend data',
   'Monthly central cost (CAD)',
   'Annual central cost (CAD)',
+  'Monthly total month',
+  'Monthly total: central + actual (CAD)',
+  'Fiscal year to date total (CAD)',
+  'Fiscal year to date target (CAD)',
+  'Against target (%)',
+  'Target status',
+  'Months with an actual',
+  'Months elapsed',
+];
+
+const TO_DATE_HEADERS = [
+  'Provider',
+  'Fiscal year to date total (CAD)',
+  'Target (CAD)',
+  'Against target (%)',
+  'Target status',
+  'Projects compared',
+  'Active projects',
 ];
 
 function projectRow(row: CentralCostReportRow) {
@@ -48,7 +67,27 @@ function projectRow(row: CentralCostReportRow) {
     row.noSpendData ? 'Yes' : 'No',
     row.monthlyCentralCostCad ?? '',
     row.annualCentralCostCad ?? '',
+    row.monthlyTotal ? formatMonthLabel(row.monthlyTotal.year, row.monthlyTotal.month) : '',
+    row.monthlyTotal?.totalCad ?? '',
+    row.toDate?.totalCad ?? '',
+    row.toDate?.targetCad ?? '',
+    row.toDate?.percent ?? '',
+    row.toDate?.status ? TARGET_STATUS_LABELS[row.toDate.status] : '',
+    row.toDate?.monthsWithActual ?? '',
+    row.toDate?.monthsElapsed ?? '',
   ];
+}
+
+function toDateRows(report: CentralCostReport) {
+  return report.toDate.groups.map((row) => [
+    row.group === 'ALL' ? 'All providers' : PROVIDER_GROUP_LABELS[row.group],
+    row.status ? row.totalCad : '',
+    row.status ? row.targetCad : '',
+    row.percent ?? '',
+    row.status ? TARGET_STATUS_LABELS[row.status] : '',
+    row.comparedCount,
+    row.projectCount,
+  ]);
 }
 
 function summaryRows(report: CentralCostReport) {
@@ -99,6 +138,10 @@ export function buildCentralCostCsv(report: CentralCostReport, filters: CentralC
     PROJECT_HEADERS,
     ...projects.map(projectRow),
     [],
+    ['Total cost against target, fiscal year to date'],
+    TO_DATE_HEADERS,
+    ...toDateRows(report),
+    [],
     ['Summary by provider and size'],
     ['Provider', 'Size', 'Projects', 'Monthly central cost (CAD)', 'Annual central cost (CAD)'],
     ...summaryRows(report),
@@ -136,6 +179,9 @@ export async function buildCentralCostWorkbookBuffer(report: CentralCostReport, 
 
   const summarySheet = workbook.addWorksheet('Summary');
   addNoticeRows(summarySheet, meta);
+  addHeaderRow(summarySheet, TO_DATE_HEADERS);
+  for (const row of toDateRows(report)) summarySheet.addRow(row);
+  summarySheet.addRow([]);
   addHeaderRow(summarySheet, [
     'Provider',
     'Size',

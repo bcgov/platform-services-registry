@@ -23,6 +23,25 @@ The rule lives in one pure function module, `app/components/public-cloud/central
 
 Example (illustrative FY26/27 rate card, bounds M $500, L $2,000, XL $7,500): an Azure project with last actual $1,800 and forecast average $2,400 has basis $2,400, size L, and pays the Azure L rate each month.
 
+## Fiscal year to date against target
+
+The central view compares each project's total cost with its forecast, from April 1 to the last complete month.
+
+-   **Monthly total:** central cost + actual usage for the last complete month. Blank when that month has no actual.
+-   **Fiscal year to date:** actual usage + central cost, for complete months the project existed in.
+-   **Target:** forecast usage + central cost for the same months.
+-   **Months without an actual** are left out of both sides, and the view shows how many months are covered. A missing month never looks like savings.
+-   **No status:** projects with no actuals (always the case for classic AWS) or no forecast for those months.
+-   Central cost uses the project's current size and rate for every month.
+
+| Colour | Status      | Total cost against target        |
+| ------ | ----------- | -------------------------------- |
+| Green  | Under       | More than 10% under              |
+| Orange | Near target | Within 10% either way, inclusive |
+| Red    | Over        | More than 10% over               |
+
+The same comparison is totalled for AWS, Azure and all providers, over the projects that have a status. Exports include all of these figures.
+
 ## Data
 
 Both collections are append-only government records (FOIPPA). Every write is a new row with `createdBy` (email) and `createdAt`; `supersedesId` points at the row it replaces. Nothing is updated or deleted.
