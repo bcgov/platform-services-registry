@@ -161,7 +161,7 @@ export default publicCloudProductEdit(({ session }) => {
         licencePlate: currentProduct.licencePlate,
       },
     },
-    ...(currentProduct._permissions.viewForecast
+    ...(session?.previews.publicCloudFinance && currentProduct._permissions.viewForecast
       ? [
           {
             LeftIcon: IconCoins,

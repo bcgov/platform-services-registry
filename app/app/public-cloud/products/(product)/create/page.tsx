@@ -102,13 +102,17 @@ export default publicCloudProductNew(({ session }) => {
       Component: PublicCloudCreateForecastSection,
       componentArgs: {},
     },
-    {
-      LeftIcon: IconCoins,
-      label: 'Central cost (TCO showback)',
-      description: 'Estimate from your spend forecast',
-      Component: PublicCloudCreateCentralCostSection,
-      componentArgs: {},
-    },
+    ...(session?.previews.publicCloudFinance
+      ? [
+          {
+            LeftIcon: IconCoins,
+            label: 'Central cost (TCO showback)',
+            description: 'Estimate from your spend forecast',
+            Component: PublicCloudCreateCentralCostSection,
+            componentArgs: {},
+          },
+        ]
+      : []),
   ];
 
   return (

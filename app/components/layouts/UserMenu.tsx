@@ -134,14 +134,14 @@ export default function UserMenu() {
       href: '/public-cloud/forecast',
       permission: 'viewPublicCloudForecast' as keyof Permissions,
     },
-    {
-      text: 'Public Cloud Central Cost',
-      Icon: IconCoins,
-      href: '/public-cloud/central-cost',
-      permission: 'viewPublicCloudCentralCost',
-    },
     ...(session.previews.publicCloudFinance
       ? [
+          {
+            text: 'Public Cloud Central Cost',
+            Icon: IconCoins,
+            href: '/public-cloud/central-cost',
+            permission: 'viewPublicCloudCentralCost' as keyof Permissions,
+          },
           {
             text: 'Public Cloud Finance',
             Icon: IconClockDollar,

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { GlobalPermissions } from '@/constants';
 import createApiHandler from '@/core/api-handler';
+import { UnauthorizedResponse } from '@/core/responses';
 import { resolveFiscalYear } from '@/helpers/central-cost-api';
 import { buildCentralCostCsv, buildCentralCostWorkbookBuffer } from '@/helpers/central-cost-export';
 import { contentDispositionAttachment } from '@/helpers/finance-export';
@@ -11,7 +12,8 @@ import { centralCostExportQuerySchema } from '@/validation-schemas/central-cost'
 export const GET = createApiHandler({
   permissions: [GlobalPermissions.ViewPublicCloudCentralCost],
   validations: { queryParams: centralCostExportQuerySchema },
-})(async ({ queryParams }) => {
+})(async ({ queryParams, session }) => {
+  if (!session.previews.publicCloudFinance) return UnauthorizedResponse();
   const report = await getCentralCostReport({ fiscalYearStart: resolveFiscalYear(queryParams.fiscalYear) });
   const filters = { provider: queryParams.provider, size: queryParams.size, source: queryParams.source };
   const basename = `public-cloud-central-cost-${report.fiscalYearLabel.replace('/', '-')}`;

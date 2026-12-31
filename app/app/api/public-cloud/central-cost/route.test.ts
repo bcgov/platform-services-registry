@@ -445,6 +445,35 @@ describe('Public Cloud central cost', () => {
     expect(line).not.toMatch(/,=1\+1/);
   });
 
+  it('refuses every endpoint when the finance preview is off (production)', async () => {
+    await mockSessionByRole(GlobalRole.Admin);
+    const session = (await mockedGetServerSession()) as Session;
+    mockedGetServerSession.mockResolvedValue({
+      ...session,
+      previews: { ...session.previews, publicCloudFinance: false },
+    });
+    const card = await getCurrentRateCard(FY);
+    const responses = await Promise.all([
+      getCentralCostReport(FY),
+      getCentralCostExport({ fiscalYear: FY, format: 'csv' }),
+      getCentralCostRateCards(FY),
+      getCentralCostCurrentRateCard(),
+      getCentralCostHistory(FY, plates.azureL),
+      getProductCentralCost(plates.azureL),
+      postCentralCostRateCard(rateCardBody({ supersedesId: card!.id })),
+      postCentralCostSizing({ fiscalYearStart: FY }),
+      postCentralCostOverride({
+        fiscalYearStart: FY,
+        licencePlate: plates.azureL,
+        size: 'S',
+        reason: 'Preview off',
+        supersedesId: await currentSizeId(plates.azureL),
+      }),
+    ]);
+    expect(responses.map((res) => res.status)).toEqual(responses.map(() => 401));
+    expect((await getCurrentRateCard(FY))!.id).toBe(card!.id);
+  });
+
   it('refuses an override made from a size that has since changed', async () => {
     const input = { fiscalYearStart: FY, licencePlate: plates.classicS, actor: 'admin@example.com' };
     const opened = await currentSizeId(plates.classicS);

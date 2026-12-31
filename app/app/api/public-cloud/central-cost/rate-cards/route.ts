@@ -1,6 +1,6 @@
 import { GlobalPermissions } from '@/constants';
 import createApiHandler from '@/core/api-handler';
-import { CreatedResponse, OkResponse } from '@/core/responses';
+import { CreatedResponse, OkResponse, UnauthorizedResponse } from '@/core/responses';
 import { centralCostActor, centralCostErrorResponse, resolveFiscalYear } from '@/helpers/central-cost-api';
 import {
   createRateCardVersion,
@@ -13,6 +13,7 @@ export const GET = createApiHandler({
   permissions: [GlobalPermissions.ViewPublicCloudCentralCost],
   validations: { queryParams: centralCostFiscalYearQuerySchema },
 })(async ({ queryParams, session }) => {
+  if (!session.previews.publicCloudFinance) return UnauthorizedResponse();
   const fiscalYearStart = resolveFiscalYear(queryParams.fiscalYear);
   // Change history is visible to admins only.
   const canManage = session.permissions.managePublicCloudCentralCost;
@@ -28,6 +29,7 @@ export const POST = createApiHandler({
   permissions: [GlobalPermissions.ManagePublicCloudCentralCost],
   validations: { body: centralCostRateCardBodySchema },
 })(async ({ body, session }) => {
+  if (!session.previews.publicCloudFinance) return UnauthorizedResponse();
   try {
     return CreatedResponse(await createRateCardVersion(body, centralCostActor(session)));
   } catch (error) {

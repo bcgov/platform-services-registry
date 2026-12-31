@@ -76,7 +76,7 @@ A rate card change applies immediately to every view; sizes are not recalculated
 
 The estimate never blocks submission or approval. Without a rate card for the current fiscal year, project surfaces show "Central cost not available yet".
 
-The central view and its API are not behind the `publicCloudFinance` preview flag, so they work in production.
+Everything here is behind the `publicCloudFinance` preview (`session.previews` in `app/core/auth-options.ts`), the same one as Finance reporting and actuals. It is off in production: the sections and menu link are hidden, the central view shows "not enabled" and every central cost API returns 401. Turning the preview on in production turns all of them on together.
 
 ## Permissions
 

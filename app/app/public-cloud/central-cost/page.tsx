@@ -22,6 +22,7 @@ import CentralCostSummary from '@/components/public-cloud/central-cost/CentralCo
 import RateCardPanel, { apiErrorMessage } from '@/components/public-cloud/central-cost/RateCardPanel';
 import { SizeHistoryModal, SizeOverrideModal } from '@/components/public-cloud/central-cost/SizeActionModals';
 import FinanceNav from '@/components/public-cloud/finance/FinanceNav';
+import FinancePreviewDisabled from '@/components/public-cloud/finance/FinancePreviewDisabled';
 import FinanceQueryError from '@/components/public-cloud/finance/FinanceQueryError';
 import { formatFiscalYearLabel, getFiscalYearStartYear } from '@/components/public-cloud/forecast/forecast-grid-utils';
 import { GlobalPermissions } from '@/constants';
@@ -35,7 +36,6 @@ import {
 } from '@/services/backend/public-cloud/central-cost';
 import type { CentralCostReportRow } from '@/services/db/public-cloud-central-cost';
 
-// Not behind the finance preview flag: Finance needs this view in production.
 const publicCloudCentralCostPage = createClientPage({
   permissions: [GlobalPermissions.ViewPublicCloudCentralCost],
 });
@@ -54,27 +54,28 @@ export default publicCloudCentralCostPage(({ session }) => {
   const [historyRow, setHistoryRow] = useState<CentralCostReportRow | null>(null);
 
   const canManage = Boolean(session?.permissions.managePublicCloudCentralCost);
-  const showFinanceNav = Boolean(session?.previews.publicCloudFinance && session?.permissions.viewPublicCloudForecast);
+  const showFinanceNav = Boolean(session?.permissions.viewPublicCloudForecast);
+  const enabled = Boolean(session?.previews.publicCloudFinance);
   const fyLabel = formatFiscalYearLabel(fiscalYear);
 
   const report = useQuery({
     queryKey: ['central-cost', 'report', fiscalYear],
     queryFn: () => getCentralCostReport(fiscalYear),
-    enabled: !!session,
+    enabled,
   });
   const rateCards = useQuery({
     queryKey: ['central-cost', 'rate-cards', fiscalYear],
     queryFn: () => getCentralCostRateCards(fiscalYear),
-    enabled: !!session,
+    enabled,
   });
   // Previous FY's card prefills a new fiscal year's rate card.
   const previousRateCards = useQuery({
     queryKey: ['central-cost', 'rate-cards', fiscalYear - 1],
     queryFn: () => getCentralCostRateCards(fiscalYear - 1),
-    enabled: !!session && canManage && rateCards.data?.current === null,
+    enabled: enabled && canManage && rateCards.data?.current === null,
   });
 
-  if (!session) return null;
+  if (!enabled) return <FinancePreviewDisabled />;
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['central-cost'] });
 

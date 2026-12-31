@@ -12,6 +12,7 @@ export const GET = createApiHandler({
   roles: [GlobalRole.User],
   validations: { pathParams: pathParamSchema },
 })(async ({ pathParams, session }) => {
+  if (!session.previews.publicCloudFinance) return UnauthorizedResponse();
   const { data: product } = await models.publicCloudProduct.get(
     { where: { licencePlate: pathParams.licencePlate } },
     session,

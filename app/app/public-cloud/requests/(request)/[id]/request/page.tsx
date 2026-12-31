@@ -172,6 +172,10 @@ export default publicCloudProductRequest(({ session, router }) => {
             Component: PublicCloudPendingForecastSection,
             componentArgs: {},
           },
+        ]
+      : []),
+    ...(session?.previews.publicCloudFinance && publicProductSnap.currentRequest.type === RequestType.CREATE
+      ? [
           {
             LeftIcon: IconCoins,
             label: 'Central cost (TCO showback)',
