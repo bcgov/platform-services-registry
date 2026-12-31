@@ -45,6 +45,8 @@ declare module 'next-auth' {
     reviewPublicCloudBilling: boolean;
     viewPublicCloudBilling: boolean;
     viewPublicCloudForecast: boolean;
+    viewPublicCloudCentralCost: boolean;
+    managePublicCloudCentralCost: boolean;
     downloadPublicCloudBillingMou: boolean;
 
     viewEvents: boolean;

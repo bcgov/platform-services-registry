@@ -425,6 +425,16 @@ export async function generateSession({
 
     viewPublicCloudForecast: session.isAdmin || session.isPublicAdmin,
 
+    // Public Cloud TCO showback (central cost). Also needs the publicCloudFinance preview.
+    managePublicCloudCentralCost: session.isAdmin || session.isPublicAdmin || session.isFinanceManager,
+    viewPublicCloudCentralCost:
+      session.isAdmin ||
+      session.isPublicAdmin ||
+      session.isFinanceManager ||
+      session.isBillingReviewer ||
+      session.isBillingManager ||
+      session.isBillingReader,
+
     viewPrivateCloudBilling:
       session.isAdmin || session.isBillingManager || session.isBillingReader || session.isFinanceManager,
 

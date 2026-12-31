@@ -39,6 +39,8 @@ export enum GlobalPermissions {
   ReviewPublicCloudBilling = 'reviewPublicCloudBilling',
   ViewPublicCloudBilling = 'viewPublicCloudBilling',
   ViewPublicCloudForecast = 'viewPublicCloudForecast',
+  ViewPublicCloudCentralCost = 'viewPublicCloudCentralCost',
+  ManagePublicCloudCentralCost = 'managePublicCloudCentralCost',
   DownloadPublicCloudBillingMou = 'downloadPublicCloudBillingMou',
 
   ViewEvents = 'viewEvents',

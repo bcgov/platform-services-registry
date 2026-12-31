@@ -33,6 +33,7 @@ Full platform administrator access.
 -   Access billing
 -   Access analytics
 -   Manage unit prices
+-   Manage the Public Cloud central cost rate card, sizing and size overrides
 -   View tasks/events/users
 
 ### Typical Users
@@ -272,6 +273,7 @@ Administrative access for Public Cloud.
 -   View Public Cloud history
 -   Manage Public Cloud comments
 -   View Public Cloud billing
+-   Manage the Public Cloud central cost rate card, sizing and size overrides
 
 ### Can Access
 
@@ -401,6 +403,7 @@ Billing review role.
 -   View Public Cloud billing
 -   Download billing MOU files
 -   Send billing/task emails
+-   View and export the Public Cloud central cost (TCO showback) page
 
 ### Cannot
 
@@ -424,6 +427,7 @@ Operational billing management.
 -   View Public Cloud billing
 -   View Private Cloud billing
 -   Send billing/task emails
+-   View and export the Public Cloud central cost (TCO showback) page
 
 ### Typical Users
 
@@ -442,6 +446,7 @@ Read-only billing access.
 -   View Public Cloud billing
 -   View Private Cloud billing
 -   Download billing MOU files
+-   View and export the Public Cloud central cost (TCO showback) page
 
 ### Cannot
 
@@ -459,12 +464,13 @@ Read-only billing access.
 
 ### Purpose
 
-Private Cloud financial administration.
+Private Cloud financial administration and the Public Cloud central cost rate card.
 
 ### Can
 
 -   View Private Cloud billing
 -   Manage Private Cloud unit pricing
+-   Manage the Public Cloud central cost rate card, sizing and size overrides
 
 ### Cannot
 
