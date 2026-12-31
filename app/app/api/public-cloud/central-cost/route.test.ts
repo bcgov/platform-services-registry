@@ -130,6 +130,11 @@ async function addLastActual(licencePlate: string, provider: Provider, amountCad
   });
 }
 
+async function currentSizeId(licencePlate: string) {
+  const report = await loadCentralCostReport({ fiscalYearStart: FY });
+  return report.rows.find((row) => row.licencePlate === licencePlate)?.sizeRecordId ?? null;
+}
+
 describe('Public Cloud central cost', () => {
   const plates: Record<string, string> = {};
   let rateCardId = '';
@@ -246,6 +251,7 @@ describe('Public Cloud central cost', () => {
       licencePlate: plates.azureL,
       size: 'M',
       reason: '   ',
+      supersedesId: await currentSizeId(plates.azureL),
     });
     expect(noReason.status).toBe(400);
 
@@ -254,6 +260,7 @@ describe('Public Cloud central cost', () => {
       licencePlate: plates.azureL,
       size: 'M',
       reason: 'Borderline project',
+      supersedesId: await currentSizeId(plates.azureL),
     });
     expect(res.status).toBe(201);
 
@@ -285,6 +292,7 @@ describe('Public Cloud central cost', () => {
       licencePlate: plates.azureL,
       size: null,
       reason: 'Spend confirmed',
+      supersedesId: await currentSizeId(plates.azureL),
     });
     expect(res.status).toBe(201);
     const report = await (await getCentralCostReport(FY)).json();
@@ -298,6 +306,7 @@ describe('Public Cloud central cost', () => {
       licencePlate: plates.azureL,
       size: null,
       reason: 'twice',
+      supersedesId: await currentSizeId(plates.azureL),
     });
     expect(again.status).toBe(400);
   });
@@ -436,6 +445,44 @@ describe('Public Cloud central cost', () => {
     expect(line).not.toMatch(/,=1\+1/);
   });
 
+  it('refuses an override made from a size that has since changed', async () => {
+    const input = { fiscalYearStart: FY, licencePlate: plates.classicS, actor: 'admin@example.com' };
+    const opened = await currentSizeId(plates.classicS);
+    await setSizeOverride({ ...input, size: 'M', reason: 'First admin', supersedesId: opened });
+    await expect(
+      setSizeOverride({ ...input, size: 'XL', reason: 'Second admin', supersedesId: opened }),
+    ).rejects.toMatchObject({ kind: 'conflict' });
+  });
+
+  it('keeps sizing a project whose newest record has an earlier timestamp', async () => {
+    const run = { fiscalYearStart: FY, licencePlate: plates.lzaXL, actor: 'sizing@example.com' };
+    await runSizing(run);
+    const before = await currentSizeId(plates.lzaXL);
+    await runSizing({ ...run, now: new Date(Date.now() - 60_000) });
+    const after = await currentSizeId(plates.lzaXL);
+    expect(after).not.toBe(before);
+    await expect(runSizing(run)).resolves.toMatchObject({ projectCount: 1 });
+  });
+
+  it('leaves projects that started after a past fiscal year out of its report and sizing', async () => {
+    const fiscalYearStart = FY - 1;
+    const report = await loadCentralCostReport({ fiscalYearStart });
+    expect(report.rows.map((row) => row.licencePlate)).not.toContain(plates.azureL);
+    await expect(
+      runSizing({ fiscalYearStart, licencePlate: plates.azureL, actor: 'sizing@example.com' }),
+    ).rejects.toMatchObject({ kind: 'not-found' });
+  });
+
+  it('estimates next year on next year bounds, the same on the product page and central view', async () => {
+    const fiscalYearStart = FY + 1;
+    await createRateCardVersion({ ...rateCardBody(), fiscalYearStart, lowerBoundL: 3_000 } as any, 'f@example.com');
+    const report = await loadCentralCostReport({ fiscalYearStart });
+    expect(report.rows.find((row) => row.licencePlate === plates.azureL)?.size).toBe('M');
+    await mockSessionByIdirGuid(owner.idirGuid);
+    const data = await (await getProductCentralCost(plates.azureL)).json();
+    expect(data.tco.map((row: any) => row.size)).toEqual(['L', 'M']);
+  });
+
   it('refuses the second of two overlapping rate card saves', async () => {
     const current = await getCurrentRateCard(FY);
     const body = rateCardBody({ supersedesId: current!.id }) as any;
@@ -460,6 +507,7 @@ describe('Public Cloud central cost', () => {
         licencePlate: plate,
         size: 'S',
         reason: 'Race test',
+        supersedesId: await currentSizeId(plate),
         actor: 'admin@example.com',
       }),
     ]);
@@ -467,9 +515,8 @@ describe('Public Cloud central cost', () => {
       if (result.status === 'rejected') expect(result.reason.kind).toBe('conflict');
     }
 
-    const latest = await prisma.publicCloudProductCentralCostSize.findFirstOrThrow({
-      where: { fiscalYearStart: FY, licencePlate: plate },
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    const latest = await prisma.publicCloudProductCentralCostSize.findUniqueOrThrow({
+      where: { id: (await currentSizeId(plate))! },
     });
     // Either the override was saved and is still the current size, or its caller was told it failed.
     if (results[1].status === 'fulfilled') {

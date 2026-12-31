@@ -46,12 +46,14 @@ The same comparison is totalled for AWS, Azure and all providers, over the proje
 
 Both collections are append-only government records (FOIPPA). Every write is a new row with `createdBy` (email) and `createdAt`; `supersedesId` points at the row it replaces. Nothing is updated or deleted.
 
-| Model                               | Current value                                      | Notes                                                                                                                         |
-| ----------------------------------- | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `PublicCloudCentralCostRateCard`    | Newest row for the fiscal year (`fiscalYearStart`) | Annual central cost, recovered outside the registry, M/L/XL lower bounds, eight rates (2 provider groups x 4 sizes).          |
-| `PublicCloudProductCentralCostSize` | Newest row per licence plate and fiscal year       | Size, source (`SIZING_RUN` or `OVERRIDE`), calculated size, inputs used (last actual and its month, forecast average, basis). |
+| Model                               | Current value                                     | Notes                                                                                                                         |
+| ----------------------------------- | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `PublicCloudCentralCostRateCard`    | Row nothing supersedes, per `fiscalYearStart`     | Annual central cost, recovered outside the registry, M/L/XL lower bounds, eight rates (2 provider groups x 4 sizes).          |
+| `PublicCloudProductCentralCostSize` | Row nothing supersedes, per plate and fiscal year | Size, source (`SIZING_RUN` or `OVERRIDE`), calculated size, inputs used (last actual and its month, forecast average, basis). |
 
-Saving a rate card sends the id of the version the editor started from. If another admin saved a newer version in the meantime, the save is refused with 409 instead of replacing their change.
+Saving a rate card sends the id of the version the editor started from. If another admin saved a newer version in the meantime, the save is refused with 409 instead of replacing their change. Size overrides work the same way: the request names the size record the admin was looking at.
+
+The current record is the one no other record supersedes, not the one with the latest `createdAt`.
 
 ## Sizing lifecycle
 
@@ -59,7 +61,7 @@ Saving a rate card sends the id of the version the editor started from. If anoth
 2. **Re-run.** Admins can re-run for all projects or one project at any time. Each run writes new rows; older rows stay in the history.
 3. **Override.** Admins can set a size by hand with a required reason. The calculated size stays visible. A later sizing run keeps the override and only updates the calculated size. Removing an override (also with a reason) returns the project to its calculated size.
 4. **Estimated.** A project with no stored size for the current fiscal year shows a live estimate with the same rule, labelled "Estimated, not yet sized". Nothing is written when a request is approved.
-5. **Archived** projects (`INACTIVE`) have no central cost and are left out of the central view and its totals.
+5. **Archived** projects (`INACTIVE`) have no central cost and are left out of the central view and its totals. A past fiscal year also leaves out projects that started after it ended.
 
 A rate card change applies immediately to every view; sizes are not recalculated unless an admin re-runs sizing.
 

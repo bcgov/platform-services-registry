@@ -23,7 +23,11 @@ import {
   unallocatedCentralCost,
   validateRateCardValues,
 } from '@/components/public-cloud/central-cost/central-cost-rules';
-import { filterMonthsProductExisted, lastCompleteMonth } from '@/components/public-cloud/finance/finance-measure-utils';
+import {
+  filterMonthsProductExisted,
+  lastCompleteMonth,
+  productExistedDuringMonth,
+} from '@/components/public-cloud/finance/finance-measure-utils';
 import { formatFiscalYearLabel, getFiscalYearStartYear } from '@/components/public-cloud/forecast/forecast-grid-utils';
 import { isFinanceProvider } from '@/constants/public-cloud';
 import prisma from '@/core/prisma';
@@ -70,6 +74,23 @@ async function appendOrConflict<T>(write: () => Promise<T>, message: string): Pr
   }
 }
 
+/**
+ * Append-only records, newest first, by following `supersedesId` back from the
+ * record nothing supersedes. Timestamps are not used for order: a slow write
+ * or another server's clock can give a successor an earlier `createdAt`.
+ */
+function newestFirst<T extends { id: string; supersedesId: string | null }>(rows: readonly T[]): T[] {
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const superseded = new Set(rows.map((row) => row.supersedesId));
+  const ordered: T[] = [];
+  let row = rows.find((candidate) => !superseded.has(candidate.id));
+  while (row) {
+    ordered.push(row);
+    row = row.supersedesId ? byId.get(row.supersedesId) : undefined;
+  }
+  return ordered;
+}
+
 export type RateCardInput = Omit<CentralCostRateCardValues, 'fiscalYearStart'> & {
   fiscalYearStart: number;
   /** Id of the version the editor started from; null when creating the first one. */
@@ -105,21 +126,14 @@ function toRateCardDto(row: PublicCloudCentralCostRateCard): RateCardDto {
   };
 }
 
-/** The current rate card version for a fiscal year is its newest row. */
+/** The current rate card version for a fiscal year is the one nothing supersedes. */
 export async function getCurrentRateCard(fiscalYearStart: number): Promise<RateCardDto | null> {
-  const row = await prisma.publicCloudCentralCostRateCard.findFirst({
-    where: { fiscalYearStart },
-    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-  });
-  return row ? toRateCardDto(row) : null;
+  return (await listRateCardHistory(fiscalYearStart))[0] ?? null;
 }
 
 export async function listRateCardHistory(fiscalYearStart: number): Promise<RateCardDto[]> {
-  const rows = await prisma.publicCloudCentralCostRateCard.findMany({
-    where: { fiscalYearStart },
-    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-  });
-  return rows.map(toRateCardDto);
+  const rows = await prisma.publicCloudCentralCostRateCard.findMany({ where: { fiscalYearStart } });
+  return newestFirst(rows).map(toRateCardDto);
 }
 
 /**
@@ -208,16 +222,24 @@ async function loadSizingInputs(products: { licencePlate: string; provider: Prov
   return inputs;
 }
 
-async function latestSizeRows(fiscalYearStart: number, plates?: string[]) {
+async function latestSizeRows(fiscalYearStart: number, plates: string[]) {
   const rows = await prisma.publicCloudProductCentralCostSize.findMany({
-    where: { fiscalYearStart, ...(plates ? { licencePlate: { in: plates } } : {}) },
-    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    where: { fiscalYearStart, licencePlate: { in: plates } },
   });
-  const latest = new Map<string, PublicCloudProductCentralCostSize>();
-  for (const row of rows) {
-    if (!latest.has(row.licencePlate)) latest.set(row.licencePlate, row);
-  }
-  return latest;
+  const superseded = new Set(rows.map((row) => row.supersedesId));
+  return new Map(rows.filter((row) => !superseded.has(row.id)).map((row) => [row.licencePlate, row]));
+}
+
+/** Projects that existed by the end of the fiscal year (March), so a past year leaves out newer projects. */
+async function filterProductsInFiscalYear<T extends { licencePlate: string }>(products: T[], fiscalYearStart: number) {
+  const billingStartByPlate = await loadProductBillingStartByPlate(products.map((p) => p.licencePlate));
+  return {
+    billingStartByPlate,
+    products: products.filter((product) => {
+      const start = billingStartByPlate.get(product.licencePlate);
+      return !start || productExistedDuringMonth(start, fiscalYearStart + 1, 3);
+    }),
+  };
 }
 
 async function requireRateCard(fiscalYearStart: number) {
@@ -238,15 +260,19 @@ async function requireRateCard(fiscalYearStart: number) {
 export async function runSizing(input: { fiscalYearStart: number; licencePlate?: string; actor: string; now?: Date }) {
   const now = input.now ?? new Date();
   const rateCard = await requireRateCard(input.fiscalYearStart);
-  const products = await prisma.publicCloudProduct.findMany({
+  const activeProducts = await prisma.publicCloudProduct.findMany({
     where: {
       status: ProjectStatus.ACTIVE,
       ...(input.licencePlate ? { licencePlate: input.licencePlate } : {}),
     },
     select: { licencePlate: true, provider: true },
   });
+  const { products } = await filterProductsInFiscalYear(activeProducts, input.fiscalYearStart);
   if (input.licencePlate && products.length === 0) {
-    throw new CentralCostError(`No active project ${input.licencePlate}.`, 'not-found');
+    throw new CentralCostError(
+      `No active project ${input.licencePlate} in ${formatFiscalYearLabel(input.fiscalYearStart)}.`,
+      'not-found',
+    );
   }
 
   const plates = products.map((p) => p.licencePlate);
@@ -311,10 +337,13 @@ export async function setSizeOverride(input: {
   licencePlate: string;
   size: CentralCostSize | null;
   reason: string;
+  /** Id of the size record the admin was looking at; null when the project had no stored size. */
+  supersedesId: string | null;
   actor: string;
   now?: Date;
 }) {
   const now = input.now ?? new Date();
+  const conflictMessage = `The size of ${input.licencePlate} changed since you opened it. Reload and try again.`;
   const reason = input.reason.trim();
   if (!reason) throw new CentralCostError('A reason is required.', 'invalid');
 
@@ -325,6 +354,7 @@ export async function setSizeOverride(input: {
   if (!product) throw new CentralCostError(`No active project ${input.licencePlate}.`, 'not-found');
 
   const prior = (await latestSizeRows(input.fiscalYearStart, [input.licencePlate])).get(input.licencePlate);
+  if ((prior?.id ?? null) !== input.supersedesId) throw new CentralCostError(conflictMessage, 'conflict');
 
   if (input.size === null) {
     if (prior?.source !== 'OVERRIDE') {
@@ -346,7 +376,7 @@ export async function setSizeOverride(input: {
             supersedesId: prior.id,
           },
         }),
-      `The size of ${input.licencePlate} changed since you opened it. Reload and try again.`,
+      conflictMessage,
     );
   }
 
@@ -385,7 +415,7 @@ export async function setSizeOverride(input: {
           supersedesId: prior?.id ?? null,
         },
       }),
-    `The size of ${input.licencePlate} changed since you opened it. Reload and try again.`,
+    conflictMessage,
   );
 }
 
@@ -408,11 +438,8 @@ function pickInputs(row: {
 }
 
 export async function listSizeHistory(fiscalYearStart: number, licencePlate: string) {
-  const rows = await prisma.publicCloudProductCentralCostSize.findMany({
-    where: { fiscalYearStart, licencePlate },
-    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-  });
-  return rows.map((row) => ({
+  const rows = await prisma.publicCloudProductCentralCostSize.findMany({ where: { fiscalYearStart, licencePlate } });
+  return newestFirst(rows).map((row) => ({
     id: row.id,
     size: row.size,
     source: row.source,
@@ -429,6 +456,8 @@ export async function listSizeHistory(fiscalYearStart: number, licencePlate: str
 }
 
 export type ProjectSizeView = {
+  /** Stored size record behind this view; null for an estimate. */
+  sizeRecordId: string | null;
   size: CentralCostSize | null;
   source: CentralCostSizeSource;
   computedSize: CentralCostSize | null;
@@ -452,6 +481,7 @@ function resolveProjectSize(
 ): ProjectSizeView {
   if (stored) {
     return {
+      sizeRecordId: stored.id,
       size: stored.size,
       source: stored.source,
       computedSize: stored.computedSize,
@@ -475,6 +505,7 @@ function resolveProjectSize(
     bounds: bounds ?? { lowerBoundM: Infinity, lowerBoundL: Infinity, lowerBoundXL: Infinity },
   });
   return {
+    sizeRecordId: null,
     size: bounds ? sizing.size : null,
     source: 'ESTIMATED',
     computedSize: bounds ? sizing.size : null,
@@ -531,10 +562,13 @@ async function loadActualsByPlate(plates: string[], months: { year: number; mont
   return byPlate;
 }
 
-/** Central view: every ACTIVE project for a fiscal year, with summary and totals. Archived projects are excluded (E9). */
+/**
+ * Central view: every ACTIVE project for a fiscal year, with summary and totals.
+ * Archived projects (E9) and projects that started after the year ended are excluded.
+ */
 export async function getCentralCostReport(input: { fiscalYearStart: number; now?: Date }) {
   const now = input.now ?? new Date();
-  const [rateCard, products] = await Promise.all([
+  const [rateCard, activeProducts] = await Promise.all([
     getCurrentRateCard(input.fiscalYearStart),
     prisma.publicCloudProduct.findMany({
       where: { status: ProjectStatus.ACTIVE },
@@ -547,13 +581,13 @@ export async function getCentralCostReport(input: { fiscalYearStart: number; now
       orderBy: { name: 'asc' },
     }),
   ]);
+  const { products, billingStartByPlate } = await filterProductsInFiscalYear(activeProducts, input.fiscalYearStart);
   const plates = products.map((p) => p.licencePlate);
   const elapsedMonths = elapsedFiscalYearMonths(input.fiscalYearStart, now);
-  const [inputs, stored, actualsByPlate, billingStartByPlate] = await Promise.all([
+  const [inputs, stored, actualsByPlate] = await Promise.all([
     loadSizingInputs(products, now),
     latestSizeRows(input.fiscalYearStart, plates),
     loadActualsByPlate(plates, elapsedMonths),
-    loadProductBillingStartByPlate(plates),
   ]);
 
   const rows: CentralCostReportRow[] = products.map((product) => {
@@ -648,9 +682,11 @@ export async function getProductCentralCost(licencePlate: string, now = new Date
   const size = resolveProjectSize(storedCurrent.get(licencePlate), sizingInputs, rateCard, now);
   const monthlyCad = monthlyCostFor(rateCard, providerGroup, size.size) ?? 0;
 
-  // Next FY uses its own stored size and rate card when they exist, otherwise this year's.
-  const nextStored = storedNext.get(licencePlate);
-  const nextSize = nextStored?.size ?? size.size;
+  // Next FY matches the central view once its rate card exists (stored size, or
+  // an estimate on next year's bounds). Until then it carries this year's size and rates.
+  const nextSize = nextRateCard
+    ? resolveProjectSize(storedNext.get(licencePlate), sizingInputs, nextRateCard, now).size
+    : size.size;
   const nextMonthlyCad = monthlyCostFor(nextRateCard ?? rateCard, providerGroup, nextSize) ?? 0;
 
   const tco: Array<

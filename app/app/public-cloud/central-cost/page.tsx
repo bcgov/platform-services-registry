@@ -174,12 +174,13 @@ export default publicCloudCentralCostPage(({ session }) => {
       )}
       {rateCards.data && (
         <RateCardPanel
-          key={`${fiscalYear}-${rateCards.data.current?.id ?? 'none'}`}
+          key={fiscalYear}
           fiscalYearStart={fiscalYear}
           fiscalYearLabel={fyLabel}
           current={rateCards.data.current}
           history={rateCards.data.history}
           template={previousRateCards.data?.current ?? null}
+          templateLoading={previousRateCards.isLoading}
           canManage={canManage}
         />
       )}
@@ -297,6 +298,7 @@ export default publicCloudCentralCostPage(({ session }) => {
               licencePlate: overrideTarget.row.licencePlate,
               size,
               reason,
+              supersedesId: overrideTarget.row.sizeRecordId,
             });
             success({
               message: size

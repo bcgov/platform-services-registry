@@ -1007,7 +1007,7 @@ type CentralCostRate {
 
 /// Public Cloud TCO showback rate card, one fiscal year (April to March) per row.
 /// Append-only (FOIPPA): an edit creates a new row that supersedes the current one.
-/// The current version for a fiscal year is the newest row. Showback only, CAD.
+/// The current version is the row nothing supersedes. Showback only, CAD.
 model PublicCloudCentralCostRateCard {
   id                          String            @id @default(auto()) @map("_id") @db.ObjectId
   /// Calendar year the fiscal year starts in: 2026 is FY26/27.
@@ -1031,7 +1031,7 @@ model PublicCloudCentralCostRateCard {
 }
 
 /// A project's T-shirt size for a fiscal year, written by a sizing run or an
-/// admin override. Append-only (FOIPPA): the current size is the newest row.
+/// admin override. Append-only (FOIPPA): the current size is the row nothing supersedes.
 model PublicCloudProductCentralCostSize {
   id              String                @id @default(auto()) @map("_id") @db.ObjectId
   licencePlate    String

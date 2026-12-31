@@ -16,10 +16,21 @@ export default function PublicCloudPendingCentralCostSection() {
   const request = snap.currentRequest;
   if (!request?.decisionData) return null;
 
+  // Provisioning moves the forecast to the project, so there is nothing left here to estimate from.
+  const forecastMonthlyValues = pendingForecastMonths(request.pendingForecast);
+  if (forecastMonthlyValues.length === 0) {
+    return (
+      <p className="text-sm text-gray-600">
+        No estimate: this request has no pending spend forecast. After provisioning, central cost is on the product
+        page.
+      </p>
+    );
+  }
+
   return (
     <CentralCostEstimatePanel
       provider={request.decisionData.provider}
-      forecastMonthlyValues={pendingForecastMonths(request.pendingForecast)}
+      forecastMonthlyValues={forecastMonthlyValues}
       // The 12 sizing months start with the month the request was submitted.
       now={new Date(request.createdAt)}
     />

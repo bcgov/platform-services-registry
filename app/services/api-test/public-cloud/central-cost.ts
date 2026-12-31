@@ -39,6 +39,7 @@ export function postCentralCostOverride(body: {
   licencePlate: string;
   size: string | null;
   reason: string;
+  supersedesId: string | null;
 }) {
   return centralCostRoute.post(postOverrideRoute, '/overrides', body);
 }

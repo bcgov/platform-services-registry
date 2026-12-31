@@ -2,7 +2,7 @@
 
 import { Alert, Button, Modal, NumberInput, Table } from '@mantine/core';
 import { IconChevronDown, IconChevronRight } from '@tabler/icons-react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { failure, success } from '@/components/notification';
 import { saveCentralCostRateCard } from '@/services/backend/public-cloud/central-cost';
@@ -107,8 +107,8 @@ const num = (value: number | '') => (value === '' ? Number.NaN : value);
 function RateCardEditor({
   fiscalYearStart,
   fiscalYearLabel,
-  current,
-  template,
+  current: loadedCurrent,
+  template: loadedTemplate,
   onClose,
 }: Readonly<{
   fiscalYearStart: number;
@@ -119,10 +119,13 @@ function RateCardEditor({
   onClose: () => void;
 }>) {
   const queryClient = useQueryClient();
+  // Keep the version this editor opened with. If someone else saves while it is
+  // open, the save is refused as a conflict instead of replacing their version.
+  const [{ current, template }] = useState({ current: loadedCurrent, template: loadedTemplate });
   const [values, setValues] = useState<EditorValues>(() => valuesFrom(current ?? template));
   const [issues, setIssues] = useState<string[]>([]);
 
-  const { mutateAsync, isPending } = useMutation({ mutationFn: saveCentralCostRateCard });
+  const [saving, setSaving] = useState(false);
 
   const rates: CentralCostRate[] = CENTRAL_COST_PROVIDER_GROUPS.flatMap((providerGroup) =>
     CENTRAL_COST_SIZES.map((size) => ({ providerGroup, size, monthlyCad: num(values.rates[providerGroup][size]) })),
@@ -152,14 +155,16 @@ function RateCardEditor({
     setIssues(found);
     if (found.length) return;
 
+    setSaving(true);
     try {
-      await mutateAsync(payload);
+      await saveCentralCostRateCard(payload);
       await queryClient.invalidateQueries({ queryKey: ['central-cost'] });
       success({ message: `${fiscalYearLabel} rate card saved. The previous version is kept in the history.` });
       onClose();
     } catch (error) {
       setIssues([apiErrorMessage(error, 'Could not save the rate card.')]);
       failure({ message: 'Could not save the rate card.' });
+      setSaving(false);
     }
   };
 
@@ -237,7 +242,7 @@ function RateCardEditor({
         <Button variant="default" onClick={onClose}>
           Cancel
         </Button>
-        <Button color="primary" loading={isPending} onClick={save}>
+        <Button color="primary" loading={saving} onClick={save}>
           Save new version
         </Button>
       </div>
@@ -315,6 +320,7 @@ export default function RateCardPanel({
   current,
   history,
   template,
+  templateLoading,
   canManage,
 }: Readonly<{
   fiscalYearStart: number;
@@ -322,6 +328,8 @@ export default function RateCardPanel({
   current: RateCardDto | null;
   history: RateCardDto[] | null;
   template: RateCardDto | null;
+  /** The editor copies the template when it opens, so it waits for it. */
+  templateLoading: boolean;
   canManage: boolean;
 }>) {
   const [editing, setEditing] = useState(false);
@@ -333,7 +341,9 @@ export default function RateCardPanel({
           {fiscalYearLabel} rate card
         </h2>
         {canManage && (
-          <Button onClick={() => setEditing(true)}>{current ? 'Edit rate card' : 'Create rate card'}</Button>
+          <Button onClick={() => setEditing(true)} loading={!current && templateLoading}>
+            {current ? 'Edit rate card' : 'Create rate card'}
+          </Button>
         )}
       </div>
 

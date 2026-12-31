@@ -44,6 +44,8 @@ export const centralCostOverrideBodySchema = z.object({
   /** null removes the override. */
   size: z.enum(CENTRAL_COST_SIZES).nullable(),
   reason: z.string().trim().min(1, 'A reason is required.').max(1000),
+  /** Size record the admin was looking at; null when the project had no stored size. */
+  supersedesId: objectId.nullable(),
 });
 
 export const centralCostExportQuerySchema = z.object({

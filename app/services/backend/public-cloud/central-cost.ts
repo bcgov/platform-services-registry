@@ -52,6 +52,7 @@ export async function setCentralCostOverride(body: {
   licencePlate: string;
   size: CentralCostSize | null;
   reason: string;
+  supersedesId: string | null;
 }) {
   const res = await centralCostInstance.post('/overrides', body);
   return res.data;
