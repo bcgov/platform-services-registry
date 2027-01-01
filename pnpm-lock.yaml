@@ -369,7 +369,7 @@ importers:
         version: 3.2.4
       chart.js:
         specifier: ^4.5.0
-        version: 4.6.3
+        version: 4.6.5
       clsx:
         specifier: ^2.1.1
         version: 2.1.1
@@ -432,7 +432,7 @@ importers:
         version: 19.3.1
       react-chartjs-2:
         specifier: ^6.0.0
-        version: 6.0.2(chart.js@4.6.3)(react@19.3.1)
+        version: 6.0.2(chart.js@4.6.5)(react@19.3.1)
       react-dom:
         specifier: ^19.2.8
         version: 19.3.1(react@19.3.1)
@@ -4368,8 +4368,8 @@ packages:
   chardet@2.2.0:
     resolution: {integrity: sha512-rddelWYNPRrXq6PtNEN2S3f6t9ILzvqaN5pVgi4kqt9jHQaXIial9PznB5iSPVlQSLNaaH22ItWz3EJtQ10+OA==}
 
-  chart.js@4.6.3:
-    resolution: {integrity: sha512-KbF9XJ3USE/eqhh5yNJh5fNIu/yDtVabYaNk2SueG86wpmN4XPAp+EAiOsTMQWdvnhUEDfvqd3RJuM37cWEKXg==}
+  chart.js@4.6.5:
+    resolution: {integrity: sha512-VGHuiFGRQhUGgMZ/VZGPinNXE+cKX3UsuAVUDdOtRkn1JiRcVDOAyjnaHN2bJ0//O953IdCARYE7uvKV0I8Fow==}
     engines: {pnpm: '>=12'}
 
   cheerio-select@2.1.0:
@@ -12300,7 +12300,7 @@ snapshots:
 
   chardet@2.2.0: {}
 
-  chart.js@4.6.3:
+  chart.js@4.6.5:
     dependencies:
       '@kurkle/color': 0.6.6
 
@@ -15915,9 +15915,9 @@ snapshots:
       react-stately: 3.46.0(react@19.3.1)
       use-sync-external-store: 1.6.0(react@19.3.1)
 
-  react-chartjs-2@6.0.2(chart.js@4.6.3)(react@19.3.1):
+  react-chartjs-2@6.0.2(chart.js@4.6.5)(react@19.3.1):
     dependencies:
-      chart.js: 4.6.3
+      chart.js: 4.6.5
       react: 19.3.1
 
   react-dom@19.3.1(react@19.3.1):
