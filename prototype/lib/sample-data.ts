@@ -1,7 +1,7 @@
 import type { CsbcService, Product, PrototypeData, Resource, Team } from '@/lib/types';
 
 // Bump when the shape or content changes so saved browser data falls back to the new sample data.
-export const SAMPLE_DATA_VERSION = 1;
+export const SAMPLE_DATA_VERSION = 2;
 
 const CREATED = '2026-09-15T17:00:00.000Z';
 const UPDATED = '2026-11-20T18:30:00.000Z';
@@ -81,10 +81,12 @@ function teams(): Team[] {
   ];
 }
 
+// Existing OpenShift, AWS and Azure resources use their licence plate as the resource ID.
+// On-prem allocationPercent values are assignments and must total 100% per server across all products.
 function resources(): Resource[] {
   return [
     {
-      id: 'RS-000001',
+      id: 'abc123',
       type: 'OPENSHIFT',
       name: 'Permit tracker namespaces',
       licencePlate: 'abc123',
@@ -92,7 +94,7 @@ function resources(): Resource[] {
       createdAt: CREATED,
     },
     {
-      id: 'RS-000002',
+      id: 'def456',
       type: 'AWS',
       name: 'Data platform AWS account set',
       licencePlate: 'def456',
@@ -100,7 +102,7 @@ function resources(): Resource[] {
       createdAt: CREATED,
     },
     {
-      id: 'RS-000003',
+      id: 'ghi789',
       type: 'AZURE',
       name: 'Data platform Azure subscription',
       licencePlate: 'ghi789',
@@ -149,7 +151,7 @@ function products(): Product[] {
       externalUserCount: 4500,
       ministryMandate: 'Sample mandate text: supports permit services under a fictional program.',
       hostingTypes: ['OPENSHIFT'],
-      resourceLinks: [{ resourceId: 'RS-000001' }],
+      resourceLinks: [{ resourceId: 'abc123' }],
       isExistingCloudExample: true,
       createdAt: CREATED,
       updatedAt: UPDATED,
@@ -167,7 +169,7 @@ function products(): Product[] {
       contractNumbers: [SHARED_CONTRACT, 'C-2026-0518'],
       internalUserCount: 300,
       hostingTypes: ['AWS', 'AZURE'],
-      resourceLinks: [{ resourceId: 'RS-000002' }, { resourceId: 'RS-000003' }],
+      resourceLinks: [{ resourceId: 'def456' }, { resourceId: 'ghi789' }],
       createdAt: CREATED,
       updatedAt: UPDATED,
     },
@@ -186,8 +188,8 @@ function products(): Product[] {
       externalUserCount: 0,
       hostingTypes: ['ON_PREM'],
       resourceLinks: [
-        { resourceId: 'RS-000005', allocationPercent: 60 },
-        { resourceId: 'RS-000006', allocationPercent: 40 },
+        { resourceId: 'RS-000005', allocationPercent: 70 },
+        { resourceId: 'RS-000006', allocationPercent: 100 },
       ],
       createdAt: CREATED,
       updatedAt: UPDATED,

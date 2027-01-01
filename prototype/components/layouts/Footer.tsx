@@ -6,14 +6,6 @@ const navigation: {
   { name: 'Privacy', href: 'https://www2.gov.bc.ca/gov/content/home/privacy' },
   { name: 'Accessibility', href: 'https://www2.gov.bc.ca/gov/content/home/accessible-government' },
   { name: 'Copyright', href: 'https://www2.gov.bc.ca/gov/content/home/copyright' },
-  {
-    name: 'Contact Us',
-    href: 'https://teams.microsoft.com/l/channel/19:349d9e0879564744bd6767fe3f6e8832%40thread.tacv2/PlatformProductRegistry-howto?groupId=a80418da-c27b-406e-89ab-7695b61924d8&tenantId=6fdb5200-3d0d-4a8a-b036-d3685e359adc',
-  },
-  {
-    name: 'Report a bug/Request a feature',
-    href: 'https://citz-do.atlassian.net/servicedesk/customer/portal/2/',
-  },
 ];
 
 export default function Footer() {
@@ -33,6 +25,8 @@ export default function Footer() {
               </a>
             </div>
           ))}
+          {/* Plain text: the prototype has no real contact or feedback links. */}
+          <div className="pb-6 text-sm leading-6 text-white">Prototype feedback</div>
         </nav>
       </div>
     </footer>

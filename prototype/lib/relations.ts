@@ -36,11 +36,29 @@ export function productsForService(data: PrototypeData, serviceId: string) {
   return data.products.filter((product) => product.csbcServiceIds.includes(serviceId));
 }
 
-export function totalAllocation(data: PrototypeData, resource: Resource) {
+export function totalAssigned(data: PrototypeData, resource: Resource) {
   return productsForResource(data, resource.id).reduce(
     (sum, { allocationPercent }) => sum + (allocationPercent ?? 0),
     0,
   );
+}
+
+export type AssignmentStatus =
+  | { state: 'complete'; total: number }
+  | { state: 'under'; total: number; unassigned: number }
+  | { state: 'over'; total: number };
+
+// On-prem server assignments must total exactly 100% across all linked products.
+export function assignmentStatus(data: PrototypeData, resource: Resource): AssignmentStatus {
+  const total = totalAssigned(data, resource);
+  if (total === 100) return { state: 'complete', total };
+  if (total < 100) return { state: 'under', total, unassigned: 100 - total };
+  return { state: 'over', total };
+}
+
+// Existing OpenShift, AWS and Azure resources use their licence plate as the resource ID.
+export function usesLicencePlateAsId(resource: Resource) {
+  return resource.type === 'OPENSHIFT' || resource.type === 'AWS' || resource.type === 'AZURE';
 }
 
 export function teamNames(data: PrototypeData, product: Product) {

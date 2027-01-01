@@ -25,7 +25,7 @@ export type ProductStatus = 'DRAFT' | 'REGISTERED';
 
 export interface ResourceLink {
   resourceId: string;
-  // 0-100; used for on-prem servers shared between products.
+  // 0-100; this product's share of an on-prem server. Shares total 100% per server (assignment, not utilization).
   allocationPercent?: number;
 }
 

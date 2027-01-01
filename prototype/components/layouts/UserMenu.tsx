@@ -43,7 +43,7 @@ export default function UserMenu() {
     },
     { divider: true, key: '1' },
     {
-      text: 'Logout',
+      text: 'Sign Out',
       Icon: IconLogout,
       onClick: () => {
         logout();

@@ -6,6 +6,7 @@ const nextConfig = {
     unoptimized: true,
   },
   poweredByHeader: false,
+  devIndicators: false,
 };
 
 export default nextConfig;

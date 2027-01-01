@@ -3,8 +3,6 @@
 import { List, ThemeIcon } from '@mantine/core';
 import { IconCheck } from '@tabler/icons-react';
 import ExternalLink from '@/components/generic/button/ExternalLink';
-import MailLink from '@/components/generic/button/MailLink';
-import { privateCloudTeamEmail, publicCloudTeamEmail } from '@/constants';
 
 export default function Landing() {
   return (
@@ -34,8 +32,8 @@ export default function Landing() {
           <p className="text-blue-700 font-semibold">Note: this is a clickable prototype</p>
           <p className="text-blue-700">
             Everything here is fake sample data. Nothing is saved to the real registry and no cloud resources are
-            created. Select Login and choose a demo user; there are no real credentials. For questions about the real
-            registry, please email us at <MailLink to={publicCloudTeamEmail} />.
+            created. Select Login and choose a demo user; there are no real credentials. Send feedback on this prototype
+            to your PR-260 contact (Charles Macpherson).
           </p>
         </div>
       </div>
@@ -46,21 +44,9 @@ export default function Landing() {
           This prototype shows how teams will register products in the new Product Registry. The real registry is for
           teams who have already attended an onboarding session with the platform team.
         </p>
-        <p className="text-gray-700 mb-4">If you have not attended an onboarding session, please contact:</p>
-        <ul className="list-disc pl-8">
-          <li className="mb-2 text-gray-700">
-            Private Cloud Platform Administrators <MailLink to={privateCloudTeamEmail} /> to book an{' '}
-            <ExternalLink href="https://digital.gov.bc.ca/technology/cloud/private/onboard/">
-              onboarding session for the (Openshift Platform)
-            </ExternalLink>
-          </li>
-          <li className="mb-2 text-gray-700">
-            Public Cloud Platform Administrators <MailLink to={publicCloudTeamEmail} /> to book an{' '}
-            <ExternalLink href="https://digital.gov.bc.ca/technology/cloud/public/onboard/">
-              onboarding session for the (B.C. Government Public Cloud Landing Zone)
-            </ExternalLink>
-          </li>
-        </ul>
+        <p className="text-gray-700 mb-4">
+          Send feedback on this prototype to your PR-260 contact (Charles Macpherson).
+        </p>
       </section>
 
       <section className="mb-12">
